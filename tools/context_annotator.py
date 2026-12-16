@@ -42,6 +42,7 @@ from constants import (
     OPERATOR_DEFAULT_PHASE,
     PHASE_KEYWORDS,
     PHASE_LABEL_MAP,
+    PHASE_ORDER,
     PHASE_PATTERNS,
     TIMELINE_RE,
     VOICE_INTERLOCUTOR_MAP,
@@ -63,9 +64,11 @@ try:
         PhaseInferenceResult,  # noqa: F401  (re-exported for downstream consumers)
         generate_inference_report,
         infer_default_phase_for_operator,
-        infer_phase_from_content,
-        infer_phase_from_content_cluster,
+        infer_phase_ensemble,
+        infer_phase_from_content,  # noqa: F401  (对外保留的推断 API)
+        infer_phase_from_content_cluster,  # noqa: F401  (对外保留的推断 API)
     )
+
     HAS_PHASE_INFERRER = True
 except ImportError:
     HAS_PHASE_INFERRER = False
@@ -88,6 +91,7 @@ def _validate_path(path: str) -> str:
 # 加载函数
 # ──────────────────────────────────────────────
 
+
 def load_operator_data(path: str) -> dict[str, Any]:
     """加载 game_data_parser 的输出"""
     safe_path = _validate_path(path)
@@ -103,14 +107,19 @@ def load_story_data(path: str) -> list[dict[str, Any]]:
     return dialogues
 
 
-def load_timeline(knowledge_path: str) -> list[dict[str, Any]]:
+def load_timeline(knowledge_path: str | None) -> list[dict[str, Any]]:
     """从 knowledge.md 中提取时间线定义
 
     使用 PHASE_LABEL_MAP 将中文时期标签（如"早期"、"巴别塔时期"）映射为
     规范化英文 id（如 "early"、"babel"），确保 timeline[].id 与
     annotated_lines[].context.phase 值一致，使下游 temporal_slicer 的
     跨期比较能正确匹配。
+
+    ``knowledge_path`` 为空、文件不存在或没有标准时间线格式时返回空列表：
+    时间线是角色特有信息，不能回填其他角色的默认分期。
     """
+    if not knowledge_path:
+        return []
     try:
         safe_path = _validate_path(knowledge_path)
         text = read_text_utf8(safe_path)
@@ -122,20 +131,7 @@ def load_timeline(knowledge_path: str) -> list[dict[str, Any]]:
         label = match.group(3).strip()
         # 通过 PHASE_LABEL_MAP 将中文标签映射为英文 id
         phase_id = PHASE_LABEL_MAP.get(label, label.replace(" ", "_").lower())
-        timeline.append({
-            "id": phase_id,
-            "label": label,
-            "range": f"{match.group(1)}-{match.group(2)}",
-            "summary": ""
-        })
-
-    # 如果 knowledge.md 没有标准时间线格式，提供默认分期
-    if not timeline:
-        timeline = [
-            {"id": "early", "label": "早期", "range": "893-1072", "summary": "成长与加冕"},
-            {"id": "babel", "label": "巴别塔时期", "range": "1072-1094", "summary": "巴别塔创建与内战"},
-            {"id": "resurrected", "label": "复活后", "range": "1094后", "summary": "被赦罪师复活"},
-        ]
+        timeline.append({"id": phase_id, "label": label, "range": f"{match.group(1)}-{match.group(2)}", "summary": ""})
 
     return timeline
 
@@ -144,8 +140,38 @@ def load_timeline(knowledge_path: str) -> list[dict[str, Any]]:
 # 标注函数
 # ──────────────────────────────────────────────
 
-def annotate_voice_line(line: dict[str, Any], index: int, default_phase: str = "unknown",
-                        all_voice_texts: list[str] | None = None) -> dict[str, Any]:
+
+def _infer_line_phase(
+    text: str,
+    default_phase: str = "unknown",
+    all_texts: list[str] | None = None,
+) -> tuple[str, str, str]:
+    """单条台词的时期推断，返回 (phase, source, confidence)
+
+    行级证据（正则 / 强时期标记 / 章节）优先；干员默认时期与语料聚类只作先验，
+    先验单独胜出时置信度一律 low —— 表示「归属」而非「证据」，供下游打折。
+    """
+    if HAS_PHASE_INFERRER:
+        result = infer_phase_ensemble(text, all_texts=all_texts, default_phase=default_phase)
+        if result.phase != "unknown":
+            return result.phase, result.source, result.confidence
+
+    # 无 phase_inferrer（或全部失败）时的本地兜底
+    for pattern, phase_id in PHASE_PATTERNS:
+        if pattern.search(text):
+            return phase_id, "本地正则匹配", "high"
+    for phase_id, keywords in PHASE_KEYWORDS.items():
+        matched = [kw for kw in keywords if kw in text]
+        if matched:
+            return phase_id, f"本地关键词匹配: {', '.join(matched)}", "medium"
+    if default_phase and default_phase != "unknown":
+        return default_phase, f"默认时期({default_phase})", "low"
+    return "unknown", "所有推断方法均失败", "low"
+
+
+def annotate_voice_line(
+    line: dict[str, Any], index: int, default_phase: str = "unknown", all_voice_texts: list[str] | None = None
+) -> dict[str, Any]:
     """标注单条语音行
 
     Args:
@@ -157,62 +183,24 @@ def annotate_voice_line(line: dict[str, Any], index: int, default_phase: str = "
     title = line.get("label") or line.get("title", "")
     text = line.get("text", "")
 
-    # 推断对话对象
+    # 推断对话对象：标题映射优先，仅标题未命中时才从内容推断称呼
     interlocutor = None
+    title_matched = False
     for key, val in VOICE_INTERLOCUTOR_MAP.items():
         if key in title:
             interlocutor = val
+            title_matched = True
             break
+    if not title_matched:
+        inferred_interlocutor = infer_interlocutor_from_content(text)
+        if inferred_interlocutor:
+            interlocutor = inferred_interlocutor
 
-    # 推断场景类型（按特异性从高到低匹配）
-    situation = "casual"
-    for key, sit_type in VOICE_SITUATION_MAP:
-        if key in title:
-            situation = sit_type
-            break
+    # 推断场景类型：标题 + 内容关键词 + 对话对象多信号融合
+    situation = classify_situation_v2(title, text, interlocutor)
 
-    # 推断时期 — 多层级推断链
-    phase = "unknown"
-    inference_source = "unknown"
-    inference_confidence = "low"
-
-    # 层级 1-2：内容匹配（正则 → 关键词）
-    if HAS_PHASE_INFERRER:
-        result = infer_phase_from_content(text)
-        if result:
-            phase = result.phase
-            inference_source = result.source
-            inference_confidence = result.confidence
-
-    # fallback：使用原有逻辑（兼容无 phase_inferrer 的场景）
-    if phase == "unknown":
-        for pattern, phase_id in PHASE_PATTERNS:
-            if pattern.search(text):
-                phase = phase_id
-                inference_source = "本地正则匹配"
-                inference_confidence = "high"
-                break
-    if phase == "unknown":
-        for phase_id, keywords in PHASE_KEYWORDS.items():
-            if any(kw in text for kw in keywords):
-                phase = phase_id
-                inference_source = "本地关键词匹配"
-                inference_confidence = "medium"
-                break
-
-    # 层级 6：内容聚类 fallback（仅当内容匹配和默认时期都失败时）
-    if phase == "unknown" and HAS_PHASE_INFERRER and all_voice_texts:
-        result = infer_phase_from_content_cluster(all_voice_texts)
-        if result:
-            phase = result.phase
-            inference_source = result.source
-            inference_confidence = result.confidence
-
-    # 最终回退到默认时期
-    if phase == "unknown" and default_phase != "unknown":
-        phase = default_phase
-        inference_source = f"默认时期({default_phase})"
-        inference_confidence = "medium"
+    # 推断时期 — 多证据融合（行级证据优先，干员默认时期/语料聚类只作先验）
+    phase, inference_source, inference_confidence = _infer_line_phase(text, default_phase, all_voice_texts)
 
     result = {
         "id": f"V{index:03d}",
@@ -221,13 +209,15 @@ def annotate_voice_line(line: dict[str, Any], index: int, default_phase: str = "
         "source_detail": title,
         "context": {
             "phase": phase,
+            "phase_source": inference_source,
+            "phase_confidence": inference_confidence,
             "scene": title,
             "interlocutor": interlocutor,
             "preceding_event": "",
             "situation_type": situation,
         },
-        "speech_acts": [],    # 由 speech_act_analyzer 填充
-        "emotion": {},        # 由情感分析填充
+        "speech_acts": [],  # 由 speech_act_analyzer 填充
+        "emotion": {},  # 由情感分析填充
     }
     # 内部字段：推断记录（不输出到最终 JSON，仅用于报告）
     result["_inference_source"] = inference_source
@@ -235,15 +225,30 @@ def annotate_voice_line(line: dict[str, Any], index: int, default_phase: str = "
     return result
 
 
-def annotate_story_line(line: dict[str, Any], index: int) -> dict[str, Any]:
-    """标注单条剧情对话行"""
-    return {
+def annotate_story_line(line: dict[str, Any], index: int, default_phase: str = "unknown") -> dict[str, Any]:
+    """标注单条剧情对话行
+
+    剧情行自带 ``phase``（story_extractor 依据章节/场景推断）时以元数据为准，
+    否则和语音行走同一套多证据融合，避免剧情行一律 unknown 变成不可复核的黑盒。
+    """
+    metadata_phase = line.get("phase", "unknown")
+    text = line.get("text", "")
+    if metadata_phase and metadata_phase != "unknown":
+        phase = metadata_phase
+        phase_source = "剧情元数据(story_extractor)"
+        phase_confidence = "high"
+    else:
+        phase, phase_source, phase_confidence = _infer_line_phase(text, default_phase)
+
+    result = {
         "id": f"S{index:03d}",
-        "text": line.get("text", ""),
+        "text": text,
         "source": "story",
         "source_detail": line.get("scene", ""),
         "context": {
-            "phase": line.get("phase", "unknown"),
+            "phase": phase,
+            "phase_source": phase_source,
+            "phase_confidence": phase_confidence,
             "scene": line.get("scene", ""),
             "interlocutor": line.get("reply_to"),
             "preceding_event": "",
@@ -253,6 +258,9 @@ def annotate_story_line(line: dict[str, Any], index: int) -> dict[str, Any]:
         "speech_acts": [],
         "emotion": {},
     }
+    result["_inference_source"] = phase_source
+    result["_inference_confidence"] = phase_confidence
+    return result
 
 
 def annotate_archive_text(archive_text: str, index: int) -> dict[str, Any]:
@@ -340,6 +348,7 @@ def classify_situation_v2(
     # 融合：多数投票
     if signals:
         from collections import Counter
+
         vote_counts = Counter(signals.values())
         # 标题信号权重更高
         if "title" in signals:
@@ -352,6 +361,7 @@ def classify_situation_v2(
 # ──────────────────────────────────────────────
 # 对话对象内容推断（升级新增）
 # ──────────────────────────────────────────────
+
 
 def infer_interlocutor_from_content(
     text: str,
@@ -375,12 +385,12 @@ def infer_interlocutor_from_content(
 
     for char in known_characters:
         if char in text and len(char) >= 2:
-            # 检查是否是称呼而非提及
+            # 只认明确的称呼/身份句，避免把「你啊，阿米娅身上的那个」
+            # 「你和凯尔希在这里」这类只是提到名字的句子误判为对话对象
             patterns = [
-                rf"^{char}[，,]",          # "博士，..."
-                rf"{char}[。！？]",         # "...博士。"
-                rf"(你|您).{{0,5}}{char}",  # "你就是博士"
-                rf"{char}[,，]\s*",         # "博士，"
+                rf"^{char}[，,]",  # 句首称呼："博士，你来了"
+                rf"[，,]\s*{char}[。！？!?]",  # 句末称呼："我等你很久了，博士。"
+                rf"(?:你|您)(?:是|就是|便是|想必是|一定是)\s*{char}",  # "你就是博士"
             ]
             if any(re.search(p, text) for p in patterns):
                 return char
@@ -389,8 +399,75 @@ def infer_interlocutor_from_content(
 
 
 # ──────────────────────────────────────────────
+# 交互式复核（--interactive）
+# ──────────────────────────────────────────────
+
+
+def _review_low_confidence_lines(
+    annotated_lines: list[dict[str, Any]],
+    input_fn: Callable[[str], str] = input,
+) -> int:
+    """逐条复核低置信度的时期推断，返回用户修改的行数。
+
+    覆盖范围：语音行 **与剧情行**（排除档案）中 ``phase_confidence`` 为
+    low / unknown 的行 —— 既包含「只有干员默认时期先验」的归属行，也包含
+    剧情元数据缺失的行；high / medium 的行不打扰用户。
+
+    直接回车保留推断结果；输入 ``q`` 结束复核；输入时期 id 或中文名
+    （``babel`` / ``巴别塔``）则覆盖该行并标记为用户确认。非交互环境
+    （EOF）自动结束。
+    """
+
+    def _confidence_of(line: dict[str, Any]) -> str:
+        ctx = line.get("context", {})
+        return str(ctx.get("phase_confidence") or line.get("_inference_confidence") or "unknown")
+
+    pending = [
+        line
+        for line in annotated_lines
+        if line.get("source") != "archive" and _confidence_of(line) in ("low", "unknown")
+    ]
+    if pending:
+        print(
+            f"[interactive] 待复核 {len(pending)} 行（阶段置信度 low/unknown，{'/'.join(PHASE_ORDER)}）",
+            file=sys.stderr,
+        )
+
+    changed = 0
+    for line in pending:
+        ctx = line.get("context", {})
+        prompt = (
+            f"[{line.get('id', '?')}] {line.get('source')} | "
+            f"{line.get('source_detail') or ''} | {str(line.get('text', ''))[:40]}\n"
+            f"  当前时期={ctx.get('phase', 'unknown')}（{_confidence_of(line)}，"
+            f"{str(ctx.get('phase_source', ''))[:40]}）。"
+            "输入新时期（回车保留 / q 结束）: "
+        )
+        try:
+            answer = input_fn(prompt).strip()
+        except EOFError:
+            break
+        if answer.lower() == "q":
+            break
+        if not answer:
+            continue
+        phase_id = PHASE_LABEL_MAP.get(answer, answer)
+        if phase_id not in PHASE_ORDER:
+            print(f"  跳过：未知时期 {answer!r}（可选 {'/'.join(PHASE_ORDER)}）", file=sys.stderr)
+            continue
+        ctx["phase"] = phase_id
+        ctx["phase_source"] = "用户复核确认"
+        ctx["phase_confidence"] = "high"
+        line["_inference_source"] = "用户复核确认"
+        line["_inference_confidence"] = "high"
+        changed += 1
+    return changed
+
+
+# ──────────────────────────────────────────────
 # 构建语境化数据
 # ──────────────────────────────────────────────
+
 
 @_lru_cache(maxsize=128)
 def _infer_phase_cached(operator_name: str) -> str:
@@ -404,8 +481,9 @@ def _infer_phase_cached(operator_name: str) -> str:
     result = infer_default_phase_for_operator(operator_name)
     if result.phase != "unknown":
         OPERATOR_DEFAULT_PHASE[operator_name] = result.phase
-        logger.info("自动推断: %s → %s (来源: %s, 置信度: %s)",
-                     operator_name, result.phase, result.source, result.confidence)
+        logger.info(
+            "自动推断: %s → %s (来源: %s, 置信度: %s)", operator_name, result.phase, result.source, result.confidence
+        )
     phase: str = result.phase
     return phase
 
@@ -453,20 +531,30 @@ def build_context_json(
     for i, vl in enumerate(operator_data.get("voice_lines", [])):
         result = annotate_voice_line(vl, i, default_phase, voice_texts)
         annotated_lines.append(result)
-        inference_results.append({
-            "id": result["id"],
-            "phase": result["context"]["phase"],
-            "source": result.get("_inference_source", "default"),
-            "confidence": result.get("_inference_confidence", "unknown"),
-        })
+        inference_results.append(
+            {
+                "id": result["id"],
+                "phase": result["context"]["phase"],
+                "source": result.get("_inference_source", "default"),
+                "confidence": result.get("_inference_confidence", "unknown"),
+            }
+        )
 
     # 2. 标注剧情对话
     story_idx = 0
     for story_data in story_data_list:
         for line in story_data:
             if line.get("is_target"):
-                result = annotate_story_line(line, story_idx)
+                result = annotate_story_line(line, story_idx, default_phase)
                 annotated_lines.append(result)
+                inference_results.append(
+                    {
+                        "id": result["id"],
+                        "phase": result["context"]["phase"],
+                        "source": result.get("_inference_source", "default"),
+                        "confidence": result.get("_inference_confidence", "unknown"),
+                    }
+                )
                 story_idx += 1
 
     # 3. 标注档案段落
@@ -475,9 +563,27 @@ def build_context_json(
         if text:
             annotated_lines.append(annotate_archive_text(text, i))
 
+    # 2b. 交互式复核（仅 --interactive 传入时由 CLI 调用；此处不读取 stdin）
+    if interactive:
+        _review_low_confidence_lines(annotated_lines)
+        # 复核后重建推断记录：否则 inference_report 仍按复核前的低置信结果汇总，
+        # 出现「报告说 38 条 low、实际已改 1 条」的自相矛盾
+        inference_results = [
+            {
+                "id": line["id"],
+                "phase": line["context"]["phase"],
+                "source": line["context"].get("phase_source", "default"),
+                "confidence": line["context"].get("phase_confidence", "unknown"),
+            }
+            for line in annotated_lines
+            if line["source"] != "archive"
+        ]
+
     # 统计
     source_dist: dict[str, int] = {}
     phase_dist: dict[str, int] = {}
+    phase_confidence_dist: dict[str, int] = {}
+    phase_source_dist: dict[str, int] = {}
     situation_dist: dict[str, int] = {}
     interlocutor_dist: dict[str, int] = {}
     for line in annotated_lines:
@@ -487,6 +593,11 @@ def build_context_json(
         phase = line["context"]["phase"]
         if line["source"] != "archive":  # 档案不参与时期统计
             phase_dist[phase] = phase_dist.get(phase, 0) + 1
+            conf_key = line["context"].get("phase_confidence", "unknown")
+            phase_confidence_dist[conf_key] = phase_confidence_dist.get(conf_key, 0) + 1
+            source_key = line["context"].get("phase_source", "unknown")
+            source_key = source_key.split(":")[0].split("[")[0].strip() or "unknown"
+            phase_source_dist[source_key] = phase_source_dist.get(source_key, 0) + 1
 
         sit = line["context"]["situation_type"]
         situation_dist[sit] = situation_dist.get(sit, 0) + 1
@@ -494,6 +605,12 @@ def build_context_json(
         # 对话对象分布（P1-4 生产者侧：data_injector 的 --section context 需要）
         interlocutor = line["context"].get("interlocutor") or "unknown"
         interlocutor_dist[interlocutor] = interlocutor_dist.get(interlocutor, 0) + 1
+
+    # 时期按 PHASE_ORDER 排序输出，便于人工对照时间轴
+    ordered_phase_dist = {p: phase_dist[p] for p in PHASE_ORDER if p in phase_dist}
+    ordered_phase_dist.update({p: c for p, c in phase_dist.items() if p not in ordered_phase_dist})
+    phase_low_confidence = sum(c for k, c in phase_confidence_dist.items() if k in ("low", "unknown"))
+    phase_total = sum(phase_dist.values()) or 1
 
     # 生成推断报告
     inference_report = generate_inference_report(inference_results) if HAS_PHASE_INFERRER else None
@@ -513,7 +630,10 @@ def build_context_json(
         "stats": {
             "total_lines": len(annotated_lines),
             "source_distribution": source_dist,
-            "phase_distribution": phase_dist,
+            "phase_distribution": ordered_phase_dist,
+            "phase_confidence_distribution": phase_confidence_dist,
+            "phase_source_distribution": phase_source_dist,
+            "phase_low_confidence_ratio": round(phase_low_confidence / phase_total, 3),
             "situation_distribution": situation_dist,
             "interlocutor_distribution": interlocutor_dist,
         },
@@ -524,24 +644,22 @@ def build_context_json(
 # CLI 入口
 # ──────────────────────────────────────────────
 
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="语境标注器")
+    parser.add_argument("--operator-json", required=True, help="game_data_parser 的输出 JSON 路径")
     parser.add_argument(
-        "--operator-json", required=True,
-        help="game_data_parser 的输出 JSON 路径"
+        "--story-json", action="append", default=[], help="story_extractor 的输出 JSON 路径（可多次指定）"
     )
     parser.add_argument(
-        "--story-json", action="append", default=[],
-        help="story_extractor 的输出 JSON 路径（可多次指定）"
-    )
-    parser.add_argument(
-        "--knowledge-md", required=True,
-        help="knowledge.md 路径（用于提取时间线）"
+        "--knowledge-md", default=None, help="knowledge.md 路径（可选，用于提取时间线；缺失时不填时间线）"
     )
     parser.add_argument("--output", required=True, help="输出 context.json 路径")
     parser.add_argument(
-        "--interactive", action="store_true",
-        help="启用交互式时期推断（当自动推断失败时提示用户）"
+        "--interactive",
+        action="store_true",
+        help="逐条复核阶段推断置信度为 low/unknown 的行（语音与剧情都包含；"
+        "回车保留 / 输入时期 id 或中文名覆盖 / q 结束）",
     )
     args = parser.parse_args()
 
@@ -549,8 +667,7 @@ def main() -> None:
     story_data_list = [load_story_data(p) for p in args.story_json]
     timeline = load_timeline(args.knowledge_md)
 
-    context = build_context_json(operator_data, story_data_list, timeline,
-                                interactive=args.interactive)
+    context = build_context_json(operator_data, story_data_list, timeline, interactive=args.interactive)
 
     # 清理内部字段（不输出到最终 JSON）
     for line in context["annotated_lines"]:

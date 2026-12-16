@@ -10,8 +10,8 @@
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-327%20passed-brightgreen.svg)](tests/)
-[![Coverage](https://img.shields.io/badge/coverage-47%25-yellow.svg)](tests/COVERAGE.md)
+[![Tests](https://img.shields.io/badge/tests-410%20passed-brightgreen.svg)](tests/)
+[![Coverage](https://img.shields.io/badge/coverage-55%25-yellow.svg)](tests/COVERAGE.md)
 [![Ruff](https://img.shields.io/badge/ruff-0%20errors-brightgreen.svg)](https://docs.astral.sh/ruff/)
 [![CI](https://img.shields.io/badge/CI-Linux%20%2B%20Windows-brightgreen.svg)](.github/workflows/ci.yml)
 [![AgentSkills](https://img.shields.io/badge/compatible-AgentSkills-green.svg)](SKILL.md)
@@ -82,7 +82,7 @@ PRTS Wiki → 语境化 → 多维语言分析 → 一致性验证 → **Knowled
 |---|---|---|
 | 一段很长的 system prompt | 信息平铺，冲突时模型随机挑一个 | 五层优先级，高层**无条件覆盖**低层 |
 | 手写角色卡（SillyTavern 等） | 靠作者语感，改一处要通读全文 | 从真实台词量化提取，改数据不改文风 |
-| 直接把 Wiki 全文喂进去 | 设定淹没风格，信号被稀释 | 先降维成 7 维指纹 + 关系图，再按需注入 |
+| 直接把 Wiki 全文喂进去 | 设定淹没风格，信号被稀释 | 先降维成 8 维指纹 + 关系图，再按需注入 |
 | 微调 / LoRA | 成本高、不可解释、难回滚 | 零训练、可读、可 diff、可回滚 |
 
 ---
@@ -108,7 +108,7 @@ operators/<slug>/
 ├── context.json             # 语境化数据模型：谁、在哪、对谁说、什么时期
 ├── speech_act_profile.json  # 话语行为画像：她在用语言「做什么」
 ├── fingerprint.json         # 语言指纹：句式/停顿/自称/情绪/修辞/称呼/意象
-├── relationship_graph.json  # 关系图谱：与谁、什么关系、多少条证据
+├── relationship_graph.json  # 关系图谱报告（计数与演变轨迹；完整边见 context.json 的 annotated_relations）
 ├── temporal_slices.json     # 时序切片：语言随时期的变化
 ├── knowledge.md             # 知识层（由 AI Agent 依据以上证据生成）
 ├── persona.md               # 人格层（五层优先级结构）
@@ -154,11 +154,11 @@ pip install -e .
 arknights-distill --help
 ```
 
-> 运行期依赖：**零第三方库**，仅需 Python 3.10+。`pip install ".[full]"` 会额外装 `pypinyin`（用于同名角色消歧，可选）。
+> 运行期依赖：**零第三方库**，仅需 Python 3.10+。`pip install ".[full]"` 会额外装 `pypinyin`（可选，用于中文名转拼音 slug 的兜底）。
 
 ### 30 秒离线试跑（不联网、不抓取）
 
-仓库自带一个精简样例（`operators/w`，台词仅保留 20 行摘录，用于演示产物结构），可以直接跑通全流程：
+仓库自带一个精简样例（`operators/w`，54 行台词摘录，用于演示产物结构），可以直接跑通全流程：
 
 ```bash
 cp -r operators/w /tmp/w-demo
@@ -167,18 +167,23 @@ arknights-distill --name W --slug w --output-dir /tmp/w-demo --step full --skip-
 
 产物会写在 `/tmp/w-demo`，包含上表 13 个文件与 `versions/` 归档。要做真实还原，用 `--step fetch` 自行抓取完整语料。
 
-### 从零蒸馏一个新角色
+> `operators/` 下两个档案是**历史演示产物**（v3.6.x 生成），其中 `context.json` 的 `phase_distribution` 反映旧推断逻辑（W 为 `early`），也没有 `phase_confidence` 字段。用 v3.7.0 重跑同一条命令即可得到带置信度的新产物；本轮没有替换它们，因为样例的 `knowledge.md` / `persona.md` 是人工环节产物，离线重跑无法重建。
+
+### 蒸馏一个新角色
 
 ```bash
-# 全流程：抓取 → 标注 → 分析 → 验证 → 写入
+# 量化链路：抓取 → 标注 → 分析（不依赖 knowledge.md，先产出 context/fingerprint 等量化产物）
 arknights-distill --name 特蕾西娅
+
+# 然后用 AI Agent 按 tools/_prompts 的模板生成 knowledge.md 与 persona.md（data_injector 可提供量化证据）
+# 再执行校验与写入（--strict 下无源文件可验证会失败）
+arknights-distill --name 特蕾西娅 --step validate
+arknights-distill --name 特蕾西娅 --step write
 
 # 分步执行，便于调试
 arknights-distill --name 特蕾西娅 --step fetch
 arknights-distill --name 特蕾西娅 --step annotate
 arknights-distill --name 特蕾西娅 --step analyze
-arknights-distill --name 特蕾西娅 --step validate
-arknights-distill --name 特蕾西娅 --step write
 
 # 断点续跑：跳过已有产物的步骤
 arknights-distill --name 特蕾西娅 --resume
@@ -187,10 +192,13 @@ arknights-distill --name 特蕾西娅 --resume
 arknights-distill --name 特蕾西娅 --discover 主线章节名
 ```
 
+> 说明：`--step full` 在缺少 `knowledge.md` / `persona.md` 时会跳过对应校验并只写入目录骨架，
+> 不会凭空生成知识层与人格层内容。
+
 ### 跑测试
 
 ```bash
-python -m pytest tests/ -q        # 311 passed
+python -m pytest tests/ -q        # 410 passed
 python -m ruff check tools/ tests/  # All checks passed!
 ```
 
@@ -264,7 +272,7 @@ flowchart LR
 | `story_extractor` | 提取结构化剧情对话，按章节推断时期 | `story_data.json` |
 | `context_annotator` | 统一标注语境：时间、场景、对话对象 | `context.json` |
 | `speech_act_analyzer` | 从「说了什么词」升级到「用这句话做什么事」 | `speech_act_profile.json` |
-| `dialogue_fingerprint` | 7 维语言指纹：句式/停顿/自称/情绪/修辞/称呼/意象 | `fingerprint.json` |
+| `dialogue_fingerprint` | 8 维语言指纹：句式/停顿/自称/情绪/修辞/称呼/意象/口头禅 | `fingerprint.json` |
 | `relationship_graph` | 从文本抽取角色关系网络与证据 | `relationship_graph.json` |
 | `temporal_slicer` | 按时期切片，检测语言演变 | `temporal_slices.json` |
 | `canon_checker` | 多来源设定交叉验证 | `validation.json` |
@@ -283,13 +291,15 @@ flowchart LR
 
 | 项目 | 现状 | 怎么验证 |
 |---|---|---|
-| 测试 | **327 个用例全通过** | `python -m pytest tests/ -q` |
-| 覆盖率 | 行 54.7% / 综合 51.2% | `pytest --cov=tools --cov-branch` |
+| 测试 | **410 个用例全通过** | `python -m pytest tests/ -q` |
+| 覆盖率 | 行 66.40% / 分支 56.49% / 综合 63.22% | `pytest --cov=tools --cov-branch` |
 | 静态检查 | ruff 0 违规 | `python -m ruff check tools/ tests/` |
 | 类型检查 | mypy 0 错误（CI 阻断项） | `python -m mypy tools/` |
 | 依赖 | 运行期**零第三方依赖** | `dependencies = []` |
 | CI | Linux + Windows × Python 3.10–3.13 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | 行为等价 | 重构前后用 golden 文件逐字段比对 | [`tests/test_regression_v360.py`](tests/test_regression_v360.py) |
+
+> v3.7.0 重做了阶段推断：时期标记拆成「强标记 / 通用词」两层，`infer_phase_ensemble` 真正接入主流程（干员默认时期只作先验、单独胜出时置信度记 low），低置信占比过半的切片不再生成时期对比规则，`--interactive` 覆盖剧情行，`relationship_graph.json` 增加 `summary`，并把 `persona_validator` / `canon_checker` 的覆盖率从 27%/41% 提到 75%/68%。v3.6.3 在 v3.6.2 的基础上收紧了对话对象推断（只是提到名字不再当成对话对象），并补齐文档中的维度口径。v3.6.2 修复了快速开始输出目录契约、无 `knowledge.md` 时的标注断点、`data_injector` 默认丢关系段，以及人格评分的「无测试规则记满分」口径问题。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 > v3.6.0 做了一次不改行为的重构：删除约 390 行重复实现、修复 3 个静默失败缺陷、把关系抽取从 479ms 降到 20ms 以内。详见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -328,8 +338,16 @@ flowchart LR
 **Windows 上能跑吗？**
 可以，CI 有 `windows-latest` 任务。控制台 GBK 编码、文件 BOM 都已处理。
 
+**为什么很多行的 `phase_confidence` 是 `low`？**
+因为那条台词本身**没有时期证据**。`context.json` 每行都带 `phase` / `phase_source` / `phase_confidence`：
+正则、强时期标记（`特蕾西娅`、`伦蒂尼姆`、`塔露拉`…）、章节代码命中才算证据；只靠「干员默认时期」或整份语料聚类
+归到某个时期的，一律记 `low`，`phase_source` 写「先验归属」。这不是没修好，而是把「判出来的」和「分配出来的」分开，
+下游（`temporal_slicer`、`data_injector`）据此打折：低置信占比过半的时期切片不参与时期对比，避免用默认归属造出假规则。
+
+**为什么有时 `temporal_slices.json` 没有规则？**
+`rules_skipped` 会写明原因，常见两类：可判定的时期切片少于 2 个；或某个切片的低置信占比超过 50%（即多数行只是默认时期归属）。
 **为什么有时 `relationship_graph.json` 是空的？**
-关系抽取依赖 `context.json` 中的已标注关系与实体识别规则。部分角色的剧情文本里缺少明确的关系表述时会得到空图——这是已知限制，不是运行失败。
+关系抽取有三层可回溯证据（说话人限定的第一人称模式 / 行内对话对象 / 同行提及的已知角色），完整边写入 `context.json` 的 `annotated_relations`，`relationship_graph.json` 只是汇总报告（计数与轨迹）。语料很少，或文本中的称呼不在 `operator_db.json` 里时仍可能得到空图——可用 `--operator-db` 补充名库，这是数据覆盖限制，不是运行失败。
 
 **还原度有多高？**
 自评约 **70–80%**，分维度差异见 [还原度与局限](#还原度与局限) 与 [docs/FIDELITY.md](docs/FIDELITY.md)。设定以官方为准，本项目的目标是「像」，不是「是」。
@@ -348,7 +366,7 @@ flowchart LR
 │   └── _data/              # 领域资产（词典、规则、schema）
 ├── tools/_prompts/         # 给 AI Agent 的生成模板（随 wheel 分发）
 ├── operators/              # 已蒸馏的角色档案（含样例）
-├── tests/                  # 311 个用例 + 覆盖率基线
+├── tests/                  # 410 个用例 + 覆盖率基线
 ├── docs/                   # 设计文档
 ├── SKILL.md                # Agent 使用协议
 ├── AGENTS.md               # 工程约定（给贡献者与 Agent）

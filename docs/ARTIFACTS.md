@@ -24,11 +24,11 @@ v3.6.0 之前的三个 P0 缺陷全部源于**契约漂移**——同一个文�
 |---|---|---|---|---|
 | `operator_data.json` | `game_data_parser` | `context_annotator`、`canon_checker` | fetch | PRTS 基础资料 |
 | `story_data.json` | `story_extractor` | `context_annotator` | fetch | 结构化剧情对话 |
-| `context.json` | `context_annotator` | 4 个分析工具、`data_injector` | annotate | 语境化数据模型；`relationship_graph` 会把 `annotated_relations` **回写**进此文件 |
-| `fingerprint.json` | `dialogue_fingerprint` | `data_injector` | analyze | 7 维语言指纹 |
+| `context.json` | `context_annotator` | 4 个分析工具、`data_injector` | annotate | 语境化数据模型；每行的 `context` 含 `phase` / `phase_source` / `phase_confidence`（v3.7.0），`relationship_graph` 会把 `annotated_relations` **回写**进此文件 |
+| `fingerprint.json` | `dialogue_fingerprint` | `data_injector` | analyze | 8 维语言指纹 |
 | `speech_act_profile.json` | `speech_act_analyzer` | `data_injector` | analyze | 话语行为画像 |
-| `relationship_graph.json` | `relationship_graph` | （报告产物，图本体回写 `context.json`） | analyze | 关系图谱构建报告：边/节点计数、`inferred_edges` |
-| `temporal_slices.json` | `temporal_slicer` | `data_injector` | analyze | 时序切片与语言演变 |
+| `relationship_graph.json` | `relationship_graph` | （报告产物，图本体回写 `context.json`） | analyze | 关系图谱构建报告：`summary`（边数、按类型分布、最强 5 条）、边/节点计数、`inferred_edges` |
+| `temporal_slices.json` | `temporal_slicer` | `data_injector` | analyze | 时序切片与语言演变；`rules_skipped` 说明「为什么没有规则」，`slices[].phase_eligibility` 记录低置信占比 |
 | `validation.json` | `canon_checker` | AI Agent | validate | 多来源设定交叉验证 |
 | `persona_validation.json` | `persona_validator` | AI Agent | validate | 人格一致性评分 |
 | `meta.json` | `skill_writer` / `version_manager` | 全部写入步骤 | write | 元数据；**字段级 merge**（v3.6.0 起），`ARKNIGHTS_META_RESET=1` 恢复覆盖语义 |

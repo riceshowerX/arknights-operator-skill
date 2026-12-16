@@ -1,6 +1,6 @@
 [project]
 name = "arknights-operator-skill"
-version = "3.6.1"
+version = "3.7.0"
 description = "把《明日方舟》角色蒸馏为结构化、可验证的 AI 人格档案 — 零运行期依赖的角色蒸馏工具链"
 readme = "README.md"
 license = "MIT"
@@ -93,13 +93,13 @@ python_version = "3.10"
 strict = false
 warn_return_any = true
 warn_unused_configs = true
+warn_redundant_casts = true
 ignore_missing_imports = true
 # 逐步收紧类型检查：对核心模块启用严格模式
 [[tool.mypy.overrides]]
 module = ["tools.constants", "tools.game_data_parser", "tools.context_annotator"]
 disallow_untyped_defs = true
 disallow_any_generics = true
-warn_redundant_casts = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -35,7 +35,7 @@ from typing import cast
 import assets
 import cli
 from artifacts import ARTIFACT
-from constants import CONFIDENCE_TO_STRENGTH
+from constants import ACT_TYPE_LABELS, CONFIDENCE_TO_STRENGTH
 from shared_utils import atomic_write_text, load_json_safe
 
 
@@ -142,17 +142,21 @@ def format_fingerprint(data: dict) -> str:
     sl = _get_fingerprint_dim(data, "sentence_length")
     if sl:
         p = sl.get("percentiles", {}) or {}
-        lines.append(f"- **句式长度**：{sl.get('type', '未知')}，"
-                      f"中位数 {sl.get('median', p.get('p50', '?'))} 字，"
-                      f"P25={p.get('p25', '?')} / P75={p.get('p75', '?')}，"
-                      f"变异系数 CV={sl.get('cv', '?')}（节奏{sl.get('rhythm', '?')}）")
+        lines.append(
+            f"- **句式长度**：{sl.get('type', '未知')}，"
+            f"中位数 {sl.get('median', p.get('p50', '?'))} 字，"
+            f"P25={p.get('p25', '?')} / P75={p.get('p75', '?')}，"
+            f"变异系数 CV={sl.get('cv', '?')}（节奏{sl.get('rhythm', '?')}）"
+        )
 
     # 维度 2: 停顿习惯
     pm = _get_fingerprint_dim(data, "pause_markers")
     if pm:
-        lines.append(f"- **停顿习惯**：省略号频率 {pm.get('ellipsis_pct', 0)}%，"
-                      f"感叹号频率 {pm.get('exclamation_pct', 0)}%，"
-                      f"问号频率 {pm.get('question_pct', 0)}%")
+        lines.append(
+            f"- **停顿习惯**：省略号频率 {pm.get('ellipsis_pct', 0)}%，"
+            f"感叹号频率 {pm.get('exclamation_pct', 0)}%，"
+            f"问号频率 {pm.get('question_pct', 0)}%"
+        )
 
     # 维度 3: 自称模式
     sr = _get_fingerprint_dim(data, "self_reference")
@@ -171,18 +175,18 @@ def format_fingerprint(data: dict) -> str:
         spectrum = em.get("spectrum", {}) or em.get("spectrum_pct", {})
         top3 = sorted(spectrum.items(), key=lambda x: x[1], reverse=True)[:3] if spectrum else []
         top3_str = "、".join(f"{k}({v})" for k, v in top3) if top3 else "无"
-        lines.append(f"- **情感光谱**：主导情感「{dominant}」，"
-                      f"情感谱系宽度 {breadth}，"
-                      f"Top3: {top3_str}")
+        lines.append(f"- **情感光谱**：主导情感「{dominant}」，情感谱系宽度 {breadth}，Top3: {top3_str}")
 
     # 维度 5: 修辞偏好
     rh = _get_fingerprint_dim(data, "rhetoric_patterns")
     if not rh:
         rh = _get_fingerprint_dim(data, "rhetoric")
     if rh:
-        lines.append(f"- **修辞偏好**：反问 {rh.get('rhetorical_question_pct', 0)}%，"
-                      f"比喻 {rh.get('metaphor_pct', 0)}%，"
-                      f"排比 {rh.get('parallelism_pct', 0)}%")
+        lines.append(
+            f"- **修辞偏好**：反问 {rh.get('rhetorical_question_pct', 0)}%，"
+            f"比喻 {rh.get('metaphor_pct', 0)}%，"
+            f"排比 {rh.get('parallelism_pct', 0)}%"
+        )
 
     # 维度 6: 称呼模式
     addr = _get_fingerprint_dim(data, "address_pattern")
@@ -192,12 +196,12 @@ def format_fingerprint(data: dict) -> str:
         primary_addr = addr.get("pattern", addr.get("primary", "未知"))
         lines.append(f"- **称呼模式**：{primary_addr}")
 
-    # 维度 7: 自然意象
+    # 维度 7: 自然意象（新结构字段为 density / interpretation，兼容旧字段名）
     ni = _get_fingerprint_dim(data, "natural_imagery")
     if ni:
-        density = ni.get("density_per_line", 0)
-        level = ni.get("density_level", "未知")
-        lines.append(f"- **自然意象**：密度{level}（{density}个/句）")
+        density = ni.get("density", ni.get("density_per_line", 0))
+        level = ni.get("interpretation") or ni.get("density_level", "未知")
+        lines.append(f"- **自然意象**：{level}（{density} 个/句）")
 
     # 维度 8: 口头禅
     cp = _get_fingerprint_dim(data, "catchphrases")
@@ -230,16 +234,17 @@ def format_speech_acts(data: dict) -> str:
 
     lines = ["### 话语行为数据（来自 speech_act_analyzer）\n"]
 
-    # 行为模式
+    # 行为模式（新结构字段为 rule，兼容旧 description）
     patterns = data.get("behavioral_patterns", [])
     if patterns:
         lines.append("**行为模式**：")
         for p in patterns:
             conf = p.get("confidence", 0)
             if conf >= 0.5:
-                lines.append(f"- [{conf:.0%}置信度] {p.get('description', p.get('pattern', ''))}")
+                desc = p.get("description") or p.get("rule") or p.get("pattern", "")
+                lines.append(f"- [{conf:.0%}置信度] {desc}")
 
-    # 行为链
+    # 行为链（旧结构字段）
     chains = data.get("behavioral_chains", [])
     if chains:
         lines.append("\n**行为链**（角色特有的行为序列）：")
@@ -249,13 +254,24 @@ def format_speech_acts(data: dict) -> str:
             seq_str = " → ".join(seq)
             lines.append(f"- {seq_str}（出现 {count} 次）")
 
-    # 类型分布
+    # 行为类型分布：新结构为 global（比例）+ global_raw（计数），旧结构为 type_distribution
     dist = data.get("type_distribution", {})
+    raw = data.get("global_raw", {}) if isinstance(data.get("global_raw"), dict) else {}
+    if not dist:
+        dist = data.get("global", {}) if isinstance(data.get("global"), dict) else {}
     if dist:
         lines.append("\n**行为类型分布**：")
         sorted_types = sorted(dist.items(), key=lambda x: x[1], reverse=True)
-        for t, count in sorted_types[:5]:
-            lines.append(f"- {t}: {count} 次")
+        for t, v in sorted_types[:5]:
+            label = ACT_TYPE_LABELS.get(t, t)
+            if t in raw:
+                total = sum(raw.values()) or 1
+                pct = raw.get(t, 0) / total * 100
+                lines.append(f"- {label}（{t}）: {raw.get(t, 0)} 次（{pct:.1f}%）")
+            elif isinstance(v, float) and v <= 1.0:
+                lines.append(f"- {label}（{t}）: {v * 100:.1f}%")
+            else:
+                lines.append(f"- {label}（{t}）: {v} 次")
 
     return "\n".join(lines)
 
@@ -283,8 +299,7 @@ def format_relationships(data: dict) -> str:
             rel_type = _resolve_relation_type(r)
             strength = _resolve_strength(r)
             evidence = _resolve_evidence_count(r)
-            lines.append(f"- **{target}**：{rel_type}（强度 {strength:.2f}，"
-                          f"{evidence} 条证据）")
+            lines.append(f"- **{target}**：{rel_type}（强度 {strength:.2f}，{evidence} 条证据）")
 
     # 关系演变：优先 relation_trajectories，回退 evolutions
     evolutions = data.get("relation_trajectories", []) or data.get("evolutions", [])
@@ -298,18 +313,21 @@ def format_relationships(data: dict) -> str:
                 delta = e.get("delta", 0)
                 from_phase = e.get("from_phase", "")
                 to_phase = e.get("to_phase", "")
-                lines.append(f"- {pair}：{from_phase} → {to_phase}，"
-                              f"关系{direction}（变化量 {delta:+.2f}）")
+                lines.append(f"- {pair}：{from_phase} → {to_phase}，关系{direction}（变化量 {delta:+.2f}）")
             # 新格式 relation_trajectories: {target, trajectory: [{phase, strength}]}
             else:
                 target = e.get("target", e.get("name", ""))
                 trajectory = e.get("trajectory", [])
                 if trajectory:
-                    traj_str = " → ".join(
-                        f"{t.get('phase','?')}({t.get('strength', 0):.2f})"
-                        for t in trajectory
-                    )
+                    traj_str = " → ".join(f"{t.get('phase', '?')}({t.get('strength', 0):.2f})" for t in trajectory)
                     lines.append(f"- {target}：{traj_str}")
+
+    # 行内演变轨迹（annotated_relations 条目自带的 trajectory 文本）
+    traj_entries = [r for r in relations if isinstance(r, dict) and r.get("trajectory")]
+    if traj_entries:
+        lines.append("\n**关系演变**：")
+        for r in traj_entries[:5]:
+            lines.append(f"- {_resolve_target(r)}（{_resolve_relation_type(r)}）：{r['trajectory']}")
 
     if not relations and not evolutions:
         lines.append("- （未检测到显著关系，建议补充剧情数据）")
@@ -348,6 +366,11 @@ def format_temporal(data: dict) -> str:
             confidence = rule.get("confidence", 0)
             if rule_text:
                 lines.append(f"- {rule_text}（置信度 {confidence:.2f}）")
+    else:
+        # 没有规则时说明原因：时期切片不足，或切片多数行只是默认时期归属
+        skipped = data.get("rules_skipped") or {}
+        reason = "；".join(f"{k}: {v}" for k, v in skipped.items())
+        lines.append("\n**时序演变规则**：无（" + (reason or "可对比的时期切片不足") + "）")
 
     # 切片指标：slices 是 {phase: {metrics, line_count}} 结构
     slices = data.get("slices", {})
@@ -389,8 +412,7 @@ def format_context(data: dict) -> str:
     return "\n".join(lines)
 
 
-def generate_data_context(slug: str, base_dir: str | None = None,
-                          sections: list[str] | None = None) -> str:
+def generate_data_context(slug: str, base_dir: str | None = None, sections: list[str] | None = None) -> str:
     """
     生成完整的数据上下文
 
@@ -424,20 +446,18 @@ def generate_data_context(slug: str, base_dir: str | None = None,
 
     parts = [header]
 
-    # relationships 与 context 都读 context.json，避免重复输出
-    seen_files: set[str] = set()
+    # relationships 与 context 都读 context.json，但格式化内容不同（关系 vs 分布），
+    # 两者都要输出：按文件路径缓存解析结果，避免重复读盘。
+    file_cache: dict[str, dict | list | None] = {}
     for section_name in sections:
         if section_name not in all_sections:
             continue
         filename, formatter = all_sections[section_name]
-        # relationships section 从 context.json 提取，跳过以避免与 context section 重复
-        if section_name == "relationships" and "context" in sections:
-            continue
         filepath = operator_dir / filename
-        if str(filepath) in seen_files and section_name != "relationships":
-            continue
-        seen_files.add(str(filepath))
-        data = load_json(filepath)
+        key = str(filepath)
+        if key not in file_cache:
+            file_cache[key] = load_json(filepath)
+        data = file_cache[key]
         if data:
             parts.append(formatter(cast(dict, data)))
             parts.append("")  # 空行分隔
@@ -452,11 +472,13 @@ def main():
     """
     parser = argparse.ArgumentParser(description="数据注入器 - 格式化工具输出为 Prompt 数据上下文")
     parser.add_argument("--slug", required=True, help="角色 slug")
-    parser.add_argument("--base-dir", default=None,
-                        help="基础目录（默认 <项目根>/operators）")
-    parser.add_argument("--section", action="append",
-                        choices=["fingerprint", "speech_acts", "relationships", "temporal", "context"],
-                        help="只输出指定数据段（可多次指定）")
+    parser.add_argument("--base-dir", default=None, help="基础目录（默认 <项目根>/operators）")
+    parser.add_argument(
+        "--section",
+        action="append",
+        choices=["fingerprint", "speech_acts", "relationships", "temporal", "context"],
+        help="只输出指定数据段（可多次指定）",
+    )
     parser.add_argument("--output", help="输出文件路径（默认 stdout）")
 
     args = parser.parse_args()

@@ -50,7 +50,6 @@ _SPEECH_ACT_RULES_BUILTIN = [
     (r"我们一起.{1,10}", "invite", 0.9, "邀请"),
     (r"(不如|要不|让我们).{1,10}[吧。]", "invite", 0.8, "邀请"),
     (r"来吧", "invite", 0.7, "邀请"),
-
     # 回避：不正面回答
     # 匹配行末的省略号停顿（……、...、…），至少2个省略号字符或6个点
     (r".{0,8}(?:…{2,}|\.{6,})$", "evade", 0.75, "回避"),
@@ -58,31 +57,26 @@ _SPEECH_ACT_RULES_BUILTIN = [
     (r"你呢[？?]", "evade", 0.8, "回避"),
     (r"(也许|或许|大概|可能).{0,10}$", "evade", 0.7, "回避"),
     (r"我不知道.{0,5}$", "evade", 0.65, "回避"),
-
     # 质问：追问立场
     (r"为什么.{1,15}[？?]", "question", 0.8, "质问"),
     (r"你(觉得|认为|打算).{1,15}[？?]", "question", 0.75, "质问"),
     (r"(难道|岂).{1,15}[？?]", "question", 0.85, "质问"),
-
     # 承诺：明确表态
     (r"我(会|一定|绝不|将).{1,20}$", "commit", 0.85, "承诺"),
     (r"(一定|必定|绝对).{1,15}", "commit", 0.8, "承诺"),
     (r"请(相信|放心).{0,10}", "commit", 0.75, "承诺"),
-
     # 宽慰：减轻对方负担（合并原 console + soothe）
     (r"不是你的错", "comfort", 0.9, "宽慰"),
     (r"你不必.{1,15}", "comfort", 0.85, "宽慰"),
     (r"(已经足够|不要紧)", "comfort", 0.85, "宽慰"),
-    (r"没关系(?!.{0,5}[。…])", "comfort", 0.8, "宽慰"),   # "没关系"后无句号/省略号 → 宽慰
+    (r"没关系(?!.{0,5}[。…])", "comfort", 0.8, "宽慰"),  # "没关系"后无句号/省略号 → 宽慰
     (r"我(理解|明白|知道你的).{0,10}", "comfort", 0.75, "宽慰"),
     (r"(好了|没事|别担心)", "comfort", 0.7, "安抚"),
     (r"(睡吧|休息吧)", "comfort", 0.75, "安抚"),
-
     # 克制：压抑情感
     (r"[悲伤痛苦遗憾].{0,5}[………]", "restrain", 0.8, "克制"),
     (r"我(知道|明白).{0,8}$", "restrain", 0.7, "克制"),
-    (r"没关系.{0,5}[。…]", "restrain", 0.7, "克制"),   # "没关系。" → 克制（语气收敛）
-
+    (r"没关系.{0,5}[。…]", "restrain", 0.7, "克制"),  # "没关系。" → 克制（语气收敛）
     # 存在表达（合并原 affirm_presence + promise_remember + farewell）
     (r"我在", "presence", 0.9, "存在确认"),
     (r"我会记住", "presence", 0.85, "记忆承诺"),
@@ -133,15 +127,13 @@ def _load_speech_act_rules(filepath: str | None = None) -> list[tuple]:
 SPEECH_ACT_RULES = _load_speech_act_rules()
 
 # 编译正则
-COMPILED_RULES = [
-    (re.compile(p, re.UNICODE), act_type, conf, label)
-    for p, act_type, conf, label in SPEECH_ACT_RULES
-]
+COMPILED_RULES = [(re.compile(p, re.UNICODE), act_type, conf, label) for p, act_type, conf, label in SPEECH_ACT_RULES]
 
 
 # ──────────────────────────────────────────────
 # 分类
 # ──────────────────────────────────────────────
+
 
 def classify_speech_acts(text: str) -> list[dict]:
     """对单条台词分类话语行为
@@ -157,15 +149,13 @@ def classify_speech_acts(text: str) -> list[dict]:
                 continue
             best[act_type] = (confidence, label)
 
-    return [
-        {"type": act_type, "label": label, "confidence": conf}
-        for act_type, (conf, label) in best.items()
-    ]
+    return [{"type": act_type, "label": label, "confidence": conf} for act_type, (conf, label) in best.items()]
 
 
 # ──────────────────────────────────────────────
 # 上下文感知分类（升级新增）
 # ──────────────────────────────────────────────
+
 
 def classify_with_context(
     lines: list[dict],
@@ -231,6 +221,7 @@ def classify_with_context(
 # 行为链检测（升级新增）
 # ──────────────────────────────────────────────
 
+
 def detect_behavior_chains(
     lines: list[dict],
     min_chain_length: int = 3,
@@ -270,7 +261,7 @@ def detect_behavior_chains(
     chain_counter: Counter = Counter()
     for n in range(min_chain_length, min(min_chain_length + 3, len(act_sequence) + 1)):
         for i in range(len(act_sequence) - n + 1):
-            chain = tuple(act_sequence[i:i + n])
+            chain = tuple(act_sequence[i : i + n])
             chain_counter[chain] += 1
 
     # 筛选高频链
@@ -286,14 +277,16 @@ def detect_behavior_chains(
         # 解读行为链的含义
         interpretation = _interpret_chain(chain)
 
-        chains.append({
-            "chain": list(chain),
-            "labels": labels,
-            "description": chain_desc,
-            "count": count,
-            "interpretation": interpretation,
-            "rule": f"存在重复行为链「{chain_desc}」（出现{count}次）——{interpretation}",
-        })
+        chains.append(
+            {
+                "chain": list(chain),
+                "labels": labels,
+                "description": chain_desc,
+                "count": count,
+                "interpretation": interpretation,
+                "rule": f"存在重复行为链「{chain_desc}」（出现{count}次）——{interpretation}",
+            }
+        )
 
     return chains
 
@@ -368,15 +361,17 @@ def detect_emotion_asymmetry(
                 more_to = p1 if pct1 > pct2 else p2
                 less_to = p2 if pct1 > pct2 else p1
 
-                asymmetries.append({
-                    "persons": [p1, p2],
-                    "act_type": max_type,
-                    "delta": round(max_delta, 3),
-                    "rule": (
-                        f"对{more_to}的{label}行为显著多于对{less_to}"
-                        f"（差异{max_delta:.0%}）——角色对两人的态度存在明显不对称"
-                    ),
-                })
+                asymmetries.append(
+                    {
+                        "persons": [p1, p2],
+                        "act_type": max_type,
+                        "delta": round(max_delta, 3),
+                        "rule": (
+                            f"对{more_to}的{label}行为显著多于对{less_to}"
+                            f"（差异{max_delta:.0%}）——角色对两人的态度存在明显不对称"
+                        ),
+                    }
+                )
 
     return asymmetries
 
@@ -384,6 +379,7 @@ def detect_emotion_asymmetry(
 # ──────────────────────────────────────────────
 # 画像构建
 # ──────────────────────────────────────────────
+
 
 def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
     """构建话语行为分布画像"""
@@ -436,6 +432,7 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
 # 行为模式检测
 # ──────────────────────────────────────────────
 
+
 def detect_behavioral_patterns(profile: dict) -> list[dict]:
     """检测行为模式，生成可直接写入 Persona 的规则"""
     patterns = []
@@ -447,12 +444,14 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
     # 模式1：高回避倾向
     evade_ratio = global_dist.get("evade", 0)
     if evade_ratio > 0.12:
-        patterns.append({
-            "pattern": "high_evade",
-            "rule": f"在被追问时倾向回避直接回答（回避行为占比{evade_ratio:.0%}），常用省略号结尾或反问代替回答",
-            "layer": 0,
-            "confidence": min(evade_ratio * 3, 1.0),
-        })
+        patterns.append(
+            {
+                "pattern": "high_evade",
+                "rule": f"在被追问时倾向回避直接回答（回避行为占比{evade_ratio:.0%}），常用省略号结尾或反问代替回答",
+                "layer": 0,
+                "confidence": min(evade_ratio * 3, 1.0),
+            }
+        )
 
     # 模式2：选择性邀请
     # by_situation 使用原始计数，需要归一化后比较
@@ -461,23 +460,27 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
     comfort_invite_ratio = by_situation.get("comfort", {}).get("invite", 0) / comfort_total
     confront_invite_ratio = by_situation.get("confront", {}).get("invite", 0) / confront_total
     if comfort_invite_ratio > 0 and confront_invite_ratio == 0:
-        patterns.append({
-            "pattern": "selective_invite",
-            "rule": "只在安慰他人时发出邀请，在面对对抗时从不邀请——即使在冲突中也保持邀请姿态是罕见的",
-            "layer": 0,
-            "confidence": 0.7,
-        })
+        patterns.append(
+            {
+                "pattern": "selective_invite",
+                "rule": "只在安慰他人时发出邀请，在面对对抗时从不邀请——即使在冲突中也保持邀请姿态是罕见的",
+                "layer": 0,
+                "confidence": 0.7,
+            }
+        )
 
     # 模式3：克制型情感表达
     restrain_ratio = global_dist.get("restrain", 0)
     comfort_ratio = global_dist.get("comfort", 0)
     if restrain_ratio > 0.08 and comfort_ratio > 0.08:
-        patterns.append({
-            "pattern": "restrained_consolation",
-            "rule": "安慰他人时倾向用克制的表达（先说'我明白'，再轻描淡写地宽慰），而不是热情的鼓励",
-            "layer": 2,
-            "confidence": min((restrain_ratio + comfort_ratio) * 2, 1.0),
-        })
+        patterns.append(
+            {
+                "pattern": "restrained_consolation",
+                "rule": "安慰他人时倾向用克制的表达（先说'我明白'，再轻描淡写地宽慰），而不是热情的鼓励",
+                "layer": 2,
+                "confidence": min((restrain_ratio + comfort_ratio) * 2, 1.0),
+            }
+        )
 
     # 模式4：对象差异化
     for person, person_acts in by_interlocutor.items():
@@ -488,12 +491,14 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
         dominant_pct = person_acts[dominant_act] / total_person
         if dominant_pct > 0.3 and person_acts[dominant_act] >= 2:
             act_label = ACT_TYPE_LABELS.get(dominant_act, dominant_act)
-            patterns.append({
-                "pattern": f"interlocutor_{dominant_act}",
-                "rule": f"对{person}的对话中，{act_label}行为占比最高（{dominant_pct:.0%}）——用{act_label}的方式回应{person}",  # noqa: E501  (中文消息折行破坏可读性)
-                "layer": 4,
-                "confidence": min(dominant_pct, 0.9),
-            })
+            patterns.append(
+                {
+                    "pattern": f"interlocutor_{dominant_act}",
+                    "rule": f"对{person}的对话中，{act_label}行为占比最高（{dominant_pct:.0%}）——用{act_label}的方式回应{person}",  # noqa: E501  (中文消息折行破坏可读性)
+                    "layer": 4,
+                    "confidence": min(dominant_pct, 0.9),
+                }
+            )
 
     # 模式5：时期偏移
     if len(by_phase) >= 2:
@@ -508,12 +513,14 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
                 if abs(delta) > 0.15 and count >= 2:
                     act_label = ACT_TYPE_LABELS.get(act_type, act_type)
                     direction = "显著增多" if delta > 0 else "显著减少"
-                    patterns.append({
-                        "pattern": f"phase_shift_{phase_id}_{act_type}",
-                        "rule": f"{phase_id}时期，{act_label}行为{direction}（偏移{abs(delta):.0%}）",
-                        "layer": 2,
-                        "confidence": min(abs(delta) * 2, 0.9),
-                    })
+                    patterns.append(
+                        {
+                            "pattern": f"phase_shift_{phase_id}_{act_type}",
+                            "rule": f"{phase_id}时期，{act_label}行为{direction}（偏移{abs(delta):.0%}）",
+                            "layer": 2,
+                            "confidence": min(abs(delta) * 2, 0.9),
+                        }
+                    )
 
     # 按置信度排序
     patterns.sort(key=lambda p: p.get("confidence", 0), reverse=True)
@@ -525,18 +532,13 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
 # CLI 入口
 # ──────────────────────────────────────────────
 
+
 def main():
     cli.require_assets()
 
     parser = argparse.ArgumentParser(description="话语行为分析器")
-    parser.add_argument(
-        "--context-json", required=True,
-        help="context.json 路径"
-    )
-    parser.add_argument(
-        "--output-profile",
-        help="话语行为画像输出路径（默认不输出独立文件）"
-    )
+    parser.add_argument("--context-json", required=True, help="context.json 路径")
+    parser.add_argument("--output-profile", help="话语行为画像输出路径（默认不输出独立文件）")
     args = parser.parse_args()
 
     context = json.loads(read_text_utf8(args.context_json))
@@ -563,23 +565,27 @@ def main():
     chains = detect_behavior_chains(context["annotated_lines"])
     if chains:
         for chain in chains:
-            patterns.append({
-                "pattern": f"chain_{'_'.join(chain['chain'])}",
-                "rule": chain["rule"],
-                "layer": 2,
-                "confidence": min(chain["count"] / 5, 0.9),
-            })
+            patterns.append(
+                {
+                    "pattern": f"chain_{'_'.join(chain['chain'])}",
+                    "rule": chain["rule"],
+                    "layer": 2,
+                    "confidence": min(chain["count"] / 5, 0.9),
+                }
+            )
 
     # 检测情感不对称（升级新增）
     asymmetries = detect_emotion_asymmetry(profile)
     if asymmetries:
         for asym in asymmetries:
-            patterns.append({
-                "pattern": f"asymmetry_{asym['act_type']}",
-                "rule": asym["rule"],
-                "layer": 4,
-                "confidence": min(asym["delta"] * 2, 0.9),
-            })
+            patterns.append(
+                {
+                    "pattern": f"asymmetry_{asym['act_type']}",
+                    "rule": asym["rule"],
+                    "layer": 4,
+                    "confidence": min(asym["delta"] * 2, 0.9),
+                }
+            )
 
     # 回写 context.json
     atomic_write_json(args.context_json, context)
@@ -589,13 +595,18 @@ def main():
     if args.output_profile:
         atomic_write_json(args.output_profile, profile)
 
-    print(json.dumps({
-        "success": True,
-        "total_acts": profile["total_acts"],
-        "lines_with_acts": profile["lines_with_acts"],
-        "patterns_detected": len(patterns),
-        "top_acts": list(sorted(profile["global"].items(), key=lambda x: -x[1]))[:5],
-    }, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "success": True,
+                "total_acts": profile["total_acts"],
+                "lines_with_acts": profile["lines_with_acts"],
+                "patterns_detected": len(patterns),
+                "top_acts": list(sorted(profile["global"].items(), key=lambda x: -x[1]))[:5],
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":

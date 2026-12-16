@@ -47,8 +47,7 @@ def validate_slug(slug: str) -> str:
     slug = slug.strip()
     if not SLUG_RE.match(slug):
         raise ValueError(
-            f"非法 slug: '{slug}'。slug 只能包含小写字母、数字和连字符，"
-            f"且不能以连字符开头。示例: te-lei-xi-ya"
+            f"非法 slug: '{slug}'。slug 只能包含小写字母、数字和连字符，且不能以连字符开头。示例: te-lei-xi-ya"
         )
     return slug
 
@@ -89,10 +88,7 @@ def validate_path(path: str, allowed_prefixes: list[str] | None = None) -> str:
         except ValueError:
             continue
 
-    raise ValueError(
-        f"安全限制：路径 '{path}' 不在允许的目录内。"
-        f"允许的目录: {', '.join(allowed_prefixes)}"
-    )
+    raise ValueError(f"安全限制：路径 '{path}' 不在允许的目录内。允许的目录: {', '.join(allowed_prefixes)}")
 
 
 # ──────────────────────────────────────────────
@@ -162,9 +158,7 @@ def setup_logging(name: str = "arknights-operator-skill", level: int = logging.I
     logger = logging.getLogger(name)
     if not logger.handlers:
         handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(logging.Formatter(
-            "[%(name)s] %(levelname)s: %(message)s"
-        ))
+        handler.setFormatter(logging.Formatter("[%(name)s] %(levelname)s: %(message)s"))
         logger.addHandler(handler)
     logger.setLevel(level)
     return logger
@@ -315,19 +309,21 @@ except ImportError:
     import sre_parse as _sre_parse
 
 # 正则复杂度限制（统一常量）
-_MAX_PATTERN_LENGTH = 500          # 单条正则最大字符数
-_MAX_QUANTIFIED_GROUPS = 3         # 量词修饰的捕获/非捕获组最大嵌套层数
-_MAX_TOTAL_QUANTIFIERS = 20        # 单条正则中量词总数上限
+_MAX_PATTERN_LENGTH = 500  # 单条正则最大字符数
+_MAX_QUANTIFIED_GROUPS = 3  # 量词修饰的捕获/非捕获组最大嵌套层数
+_MAX_TOTAL_QUANTIFIERS = 20  # 单条正则中量词总数上限
 
 # 已知的 ReDoS 危险模式（补充 AST 检测无法覆盖的边界情况）
 # 注意：使用 r-string，\1 写成 \\1 以避免被当作反向引用
+# v3.7.0：捕获组后跟量词只在「组内已有量词」时才危险（(a+)+ / (\d{2,})*）；
+# 组内仅交替不算（(a|b)+ 是安全的），交替是否重叠交给 AST 判定，
+# 避免把 (ab)+ 这类正常写法一律判成 ReDoS。
 _REDOS_DANGEROUS = re.compile(
-    r'\((?!\?)[^)]*\)[+*{]|'           # 捕获组后跟量词
-    r'\.\*\.\*|'                        # 连续贪婪匹配
-    r'\(\?:\.\*\)\*|'                   # 非捕获组贪婪匹配后跟量词
-    r'\(\.\*\)[+*]|'                    # 捕获组贪婪匹配后跟量词
-    r'\([^)]+\)\\d+[+*{]|'             # 反向引用 \d 后跟量词（近似模式）
-    r'\\d[+*{].*\\d[+*{]'              # 多个量词修饰的 \d 类
+    r"\((?!\?)[^)]*(?:[*+]|\{\d+,?\d*\})[^)]*\)[+*{]|"  # 组内已有量词，组外再量词
+    r"\.\*\.\*|"  # 连续贪婪匹配
+    r"\(\?:\.\*\)\*|"  # 非捕获组贪婪匹配后跟量词
+    r"\(\.\*\)[+*]|"  # 捕获组贪婪匹配后跟量词
+    r"\\d[+*{].*\\d[+*{]"  # 多个量词修饰的 \d 类
 )
 
 
@@ -369,6 +365,79 @@ def analyze_regex_safety(pattern: str) -> list[str]:
 
     quantified_group_depth = 0
 
+    def _serialize(sub) -> str:
+        """把 AST 子模式还原成近似正则文本，用于判断分支重叠。"""
+        parts: list[str] = []
+        for op, av in sub:
+            if op == _sre_parse.LITERAL:
+                parts.append(chr(av))
+            elif op == _sre_parse.NOT_LITERAL:
+                parts.append(f"[^{chr(av)}]")
+            elif op in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
+                inner = _serialize(av[2]) if isinstance(av, tuple) and len(av) >= 3 else ""
+                parts.append(f"{inner}*")
+            elif op in (_sre_parse.IN, _sre_parse.ANY):
+                parts.append("[.]")
+            elif op == _sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+                parts.append(_serialize(av[3]))
+            elif op == _sre_parse.BRANCH and isinstance(av, tuple) and len(av) >= 2:
+                parts.append("(" + "|".join(_serialize(b) for b in av[1]) + ")")
+            else:
+                parts.append(f"<{op}>")
+        return "".join(parts)
+
+    def _first_unit(sub) -> str | None:
+        """子模式的首个匹配单元（字面字符 / 字符类 / 分组）。"""
+        for op, av in sub:
+            if op == _sre_parse.LITERAL:
+                return chr(av)
+            if op in (_sre_parse.IN, _sre_parse.ANY, _sre_parse.NOT_LITERAL):
+                return "<class>"
+            if op == _sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+                return _first_unit(av[3])
+            if op in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
+                return None  # 可空元素，无法据此判定
+            return None
+        return None
+
+    def _branches_overlap(branch_av) -> bool:
+        """分支是否存在重叠选择支（一方是另一方的前缀，或首单元相同）。
+
+        ``(?:a|aa)+`` 这类「一条分支是另一条前缀」的写法没有嵌套量词，
+        旧实现的多层嵌套检查看不到它，但同样会指数级回溯。
+        """
+        if not (isinstance(branch_av, tuple) and len(branch_av) >= 2):
+            return False
+        alts = list(branch_av[1])
+        serialized = [_serialize(a) for a in alts]
+        # 可空分支 + 其他分支：等价于「前缀被提前提取」的 (?:a|aa)，
+        # _sre_parse 会把它解析为 [LITERAL a, BRANCH([], [a])] —— 空分支即重叠信号
+        if any(s == "" for s in serialized) and len(alts) >= 2:
+            return True
+        for i in range(len(alts)):
+            for j in range(i + 1, len(alts)):
+                si, sj = serialized[i], serialized[j]
+                if si and sj and (si.startswith(sj) or sj.startswith(si)):
+                    return True
+                fi, fj = _first_unit(alts[i]), _first_unit(alts[j])
+                if fi is not None and fi == fj:
+                    return True
+        return False
+
+    def _has_quantified_overlap(sub) -> bool:
+        """量词修饰的子模式里是否存在重叠分支（含往下一层的分支）。"""
+        for op, av in sub:
+            if op == _sre_parse.BRANCH and _branches_overlap(av):
+                return True
+            if (
+                op == _sre_parse.SUBPATTERN
+                and isinstance(av, tuple)
+                and len(av) >= 4
+                and _has_quantified_overlap(av[3])
+            ):
+                return True
+        return False
+
     def _walk(node, depth: int = 0) -> None:
         nonlocal quantified_group_depth
         for item in node:
@@ -401,9 +470,11 @@ def analyze_regex_safety(pattern: str) -> list[str]:
                 if has_inner_quant:
                     quantified_group_depth += 1
                     if quantified_group_depth > _MAX_QUANTIFIED_GROUPS:
-                        risks.append(
-                            f"嵌套量词层数 {quantified_group_depth} > {_MAX_QUANTIFIED_GROUPS}"
-                        )
+                        risks.append(f"嵌套量词层数 {quantified_group_depth} > {_MAX_QUANTIFIED_GROUPS}")
+
+                # 量词修饰的子模式内含重叠选择支 → 指数级回溯（(?:a|aa)+$）
+                if _has_quantified_overlap(sub):
+                    risks.append("重叠选择支被量词修饰（如 (?:a|aa)+），存在指数级回溯风险")
 
                 # 递归分析子模式
                 _walk(sub, depth + 1)
@@ -428,14 +499,9 @@ def analyze_regex_safety(pattern: str) -> list[str]:
     _walk(parsed)
 
     # 4. 量词总数检查
-    total_quantifiers = len([
-        item for item in parsed
-        if item[0] in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT)
-    ])
+    total_quantifiers = len([item for item in parsed if item[0] in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT)])
     if total_quantifiers > _MAX_TOTAL_QUANTIFIERS:
-        risks.append(
-            f"量词总数 {total_quantifiers} > {_MAX_TOTAL_QUANTIFIERS}"
-        )
+        risks.append(f"量词总数 {total_quantifiers} > {_MAX_TOTAL_QUANTIFIERS}")
 
     return risks
 
@@ -479,8 +545,8 @@ def safe_compile_regex(pattern: str, max_length: int = 500) -> re.Pattern | None
 _CONTEXT_SCHEMA_VERSION = "1.0.0"
 
 # AnnotatedLine id 格式: V001 / S001 / A001
-_LINE_ID_RE = re.compile(r'^[VSA]\d{3,}$')
-_SLUG_FORMAT_RE = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
+_LINE_ID_RE = re.compile(r"^[VSA]\d{3,}$")
+_SLUG_FORMAT_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
 class SchemaValidationError(Exception):
@@ -517,8 +583,7 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
         warnings.append("缺少 schema_version 字段，建议添加以支持版本化校验")
     elif data["schema_version"] != _CONTEXT_SCHEMA_VERSION:
         warnings.append(
-            f"schema_version={data['schema_version']} != 当前版本 {_CONTEXT_SCHEMA_VERSION}，"
-            f"可能存在不兼容"
+            f"schema_version={data['schema_version']} != 当前版本 {_CONTEXT_SCHEMA_VERSION}，可能存在不兼容"
         )
 
     # --- slug 格式 ---
@@ -550,9 +615,7 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
             source = line.get("source", "")
             valid_sources = {"voice", "story", "archive"}
             if source and source not in valid_sources:
-                errors.append(
-                    f"annotated_lines[{i}].source={source!r} 不在有效值 {valid_sources} 中"
-                )
+                errors.append(f"annotated_lines[{i}].source={source!r} 不在有效值 {valid_sources} 中")
 
             # context 必填
             ctx = line.get("context")
@@ -571,9 +634,7 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
 
         total = stats.get("total_lines")
         if isinstance(total, int) and total != len(lines):
-            warnings.append(
-                f"stats.total_lines={total} != annotated_lines 实际长度 {len(lines)}"
-            )
+            warnings.append(f"stats.total_lines={total} != annotated_lines 实际长度 {len(lines)}")
 
     return errors + warnings if strict else errors
 

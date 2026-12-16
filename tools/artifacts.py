@@ -119,12 +119,14 @@ if __name__ == "__main__":
     # 自检：打印全部产物契约，便于排查「到底读写哪些文件」
     import json
 
-    print(json.dumps(
-        {
-            "artifacts": vars(ARTIFACT),
-            "step_artifacts": STEP_ARTIFACTS,
-            "analyze_tools": ANALYZE_TOOLS,
-        },
-        ensure_ascii=False,
-        indent=2,
-    ))
+    print(
+        json.dumps(
+            {
+                "artifacts": vars(ARTIFACT),
+                "step_artifacts": STEP_ARTIFACTS,
+                "analyze_tools": ANALYZE_TOOLS,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )

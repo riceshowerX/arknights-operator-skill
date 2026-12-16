@@ -194,13 +194,14 @@ def _fetch_operators_from_prts() -> dict | None:
     """
     try:
         from prts_client import fetch_page_wikitext
+
         # 拉取干员列表页（分类页面包含所有干员链接）
         wikitext = fetch_page_wikitext("干员一览")
         if not wikitext:
             return None
 
         # 从 wikitext 提取角色名（[[角色名]] 或 [[角色名|显示名]] 链接）
-        names = re.findall(r'\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]', wikitext)
+        names = re.findall(r"\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]", wikitext)
         operators: dict[str, dict] = {}
         for name in names:
             name = name.strip()
@@ -265,24 +266,19 @@ RELATIONSHIP_PATTERNS = [
     (r"胞妹|妹妹|亲妹|姐姐", "sibling"),
     (r"父亲|母亲|父|母|养育|抚养", "parent_child"),
     (r"女儿|儿子|孩子|继承者|传人", "parent_child"),
-
     # 战友关系
     (r"战友|同袍|并肩|一起战斗|共同", "comrade"),
     (r"部下|追随者|手下|部属", "subordinate"),
     (r"上级|长官|领袖|领导", "superior"),
-
     # 对抗关系
     (r"敌人|对手|对抗|对立|敌对|反对", "opponent"),
     (r"内战|交战|战斗|战争", "opponent"),
-
     # 信任关系
     (r"信任|相信|托付|依赖|依靠|信赖", "trust"),
     (r"背叛|出卖|欺骗", "betrayal"),
-
     # 师徒/教导
     (r"教导|教授|培养|训练|指导|师父|师傅", "mentor"),
     (r"学生|徒弟|学到了|教会", "student"),
-
     # 情感
     (r"温柔|关怀|呵护|珍视|在乎|牵挂", "affection"),
     (r"恨|愤怒|厌恶|憎恨", "hatred"),
@@ -317,13 +313,13 @@ def _is_name_in_text(name: str, text: str) -> bool:
         return name in text
 
     ch = name
-    if re.match(r'[a-zA-Z]', ch):
-        return bool(re.search(r'(?<![a-zA-Z0-9])' + re.escape(ch) + r'(?![a-zA-Z0-9])', text))
+    if re.match(r"[a-zA-Z]", ch):
+        return bool(re.search(r"(?<![a-zA-Z0-9])" + re.escape(ch) + r"(?![a-zA-Z0-9])", text))
     else:
         for m in re.finditer(re.escape(ch), text):
             start, end = m.start(), m.end()
-            has_cjk_before = start > 0 and bool(re.match(r'[\u4e00-\u9fff]', text[start - 1]))
-            has_cjk_after = end < len(text) and bool(re.match(r'[\u4e00-\u9fff]', text[end]))
+            has_cjk_before = start > 0 and bool(re.match(r"[\u4e00-\u9fff]", text[start - 1]))
+            has_cjk_after = end < len(text) and bool(re.match(r"[\u4e00-\u9fff]", text[end]))
             if not has_cjk_before and not has_cjk_after:
                 return True
         return False
@@ -360,6 +356,7 @@ class _AhoCorasick:
     def build(self) -> None:
         """构建失败链接（BFS）"""
         from collections import deque
+
         queue: deque[int] = deque()
         for _ch, s in self._goto[0].items():
             self._fail[s] = 0
@@ -565,7 +562,7 @@ def _segments_from_index(
             if abs(i1 - i2) <= 2:
                 start = min(i1, i2)
                 end = max(i1, i2)
-                segment = "。".join(sentences[start:end + 1])
+                segment = "。".join(sentences[start : end + 1])
                 if _is_negation_context(segment):
                     continue
                 if len(segment) <= max_gap * 3:
@@ -593,17 +590,17 @@ def _detect_direction(text: str, e1: str, e2: str, rel_pattern: str) -> str:
     if pos1 < 0 or pos2 < 0:
         return "forward"
 
-    after_e1 = text[pos1 + len(e1):]
-    after_e2 = text[pos2 + len(e2):]
+    after_e1 = text[pos1 + len(e1) :]
+    after_e2 = text[pos2 + len(e2) :]
 
     if pos1 < pos2:
-        between = text[pos1 + len(e1):pos2]
+        between = text[pos1 + len(e1) : pos2]
         if "的" in between and len(between) < 15:
             return "reverse"
         if "是" in between and re.search(r"的", after_e2[:10]):
             return "forward"
     else:
-        between = text[pos2 + len(e2):pos1]
+        between = text[pos2 + len(e2) : pos1]
         if "的" in between and len(between) < 15:
             return "forward"
         if "是" in between and re.search(r"的", after_e1[:10]):
@@ -651,6 +648,7 @@ def _extract_context(text: str, e1: str, e2: str, rel_pattern: str) -> str:
 # 关系图谱合并与去重
 # ──────────────────────────────────────────────
 
+
 def merge_relationships(all_rels: list[dict], operator_db: dict | None = None) -> dict:
     """
     合并来自多个来源的关系，去重并计算综合可信度
@@ -681,12 +679,14 @@ def merge_relationships(all_rels: list[dict], operator_db: dict | None = None) -
     db = operator_db or _OPERATOR_DB_BUILTIN
     for name in sorted(node_names):
         info = db.get(name, {})
-        nodes.append({
-            "name": name,
-            "name_en": info.get("en", ""),
-            "race": info.get("race", "unknown"),
-            "faction": info.get("faction", "unknown"),
-        })
+        nodes.append(
+            {
+                "name": name,
+                "name_en": info.get("en", ""),
+                "race": info.get("race", "unknown"),
+                "faction": info.get("faction", "unknown"),
+            }
+        )
 
     edges = []
     for (from_name, to_name, rel_type), data in sorted(edge_map.items()):
@@ -703,15 +703,17 @@ def merge_relationships(all_rels: list[dict], operator_db: dict | None = None) -
         elif len(data["sources"]) >= 2 and combined_confidence != "high":
             combined_confidence = "medium"
 
-        edges.append({
-            "from": from_name,
-            "to": to_name,
-            "type": rel_type,
-            "confidence": combined_confidence,
-            "source_count": len(data["sources"]),
-            "sources": data["sources"],
-            "contexts": data["contexts"][:3],
-        })
+        edges.append(
+            {
+                "from": from_name,
+                "to": to_name,
+                "type": rel_type,
+                "confidence": combined_confidence,
+                "source_count": len(data["sources"]),
+                "sources": data["sources"],
+                "contexts": data["contexts"][:3],
+            }
+        )
 
     return {"nodes": nodes, "edges": edges}
 
@@ -719,6 +721,7 @@ def merge_relationships(all_rels: list[dict], operator_db: dict | None = None) -
 # ──────────────────────────────────────────────
 # 关系强度量化（升级新增）
 # ──────────────────────────────────────────────
+
 
 def compute_relationship_strength(
     co_occurrence: int,
@@ -741,11 +744,7 @@ def compute_relationship_strength(
     dialogue_ratio = dialogue_count / co_occurrence
 
     # 加权综合
-    strength = (
-        0.3 * min(co_freq * 10, 1.0)
-        + 0.3 * min(sentiment_density, 1.0)
-        + 0.4 * min(dialogue_ratio, 1.0)
-    )
+    strength = 0.3 * min(co_freq * 10, 1.0) + 0.3 * min(sentiment_density, 1.0) + 0.4 * min(dialogue_ratio, 1.0)
     return round(strength, 3)
 
 
@@ -762,9 +761,26 @@ def enrich_edges_with_strength(
 
     # 情感词集合（用于检测共现段落中的情感密度）
     _sentiment_words = {
-        "信任", "相信", "托付", "关怀", "温柔", "珍视", "在乎",
-        "恨", "愤怒", "厌恶", "憎恨", "背叛", "敌人", "对手",
-        "战友", "并肩", "共同", "教导", "培养", "依赖",
+        "信任",
+        "相信",
+        "托付",
+        "关怀",
+        "温柔",
+        "珍视",
+        "在乎",
+        "恨",
+        "愤怒",
+        "厌恶",
+        "憎恨",
+        "背叛",
+        "敌人",
+        "对手",
+        "战友",
+        "并肩",
+        "共同",
+        "教导",
+        "培养",
+        "依赖",
     }
 
     for edge in graph.get("edges", []):
@@ -791,12 +807,10 @@ def enrich_edges_with_strength(
                 # 检测是否有直接对话（引号内的交互）
                 # 注意：原实现两个操作数相同（'"' in text 判断两次），
                 # 中文弯引号/书名号永远不命中 → dialogue_count 恒 0 → 强度偏低。
-                if any(q in text for q in ('"', '\u201c', '\u201d', '\u300c', '\u300e')):
+                if any(q in text for q in ('"', "\u201c", "\u201d", "\u300c", "\u300e")):
                     dialogue_count += 1
 
-        edge["strength"] = compute_relationship_strength(
-            co_count, total_lines, sentiment_found, dialogue_count
-        )
+        edge["strength"] = compute_relationship_strength(co_count, total_lines, sentiment_found, dialogue_count)
 
     return graph
 
@@ -816,9 +830,7 @@ def detect_relationship_evolution(
         return []
 
     # 按时序排列时期
-    phases_sorted = (
-        [p for p in phase_order if p in phase_graphs] if phase_order else sorted(phase_graphs.keys())
-    )
+    phases_sorted = [p for p in phase_order if p in phase_graphs] if phase_order else sorted(phase_graphs.keys())
 
     # 收集所有边
     all_edge_keys: set[tuple[str, str, str]] = set()
@@ -833,9 +845,7 @@ def detect_relationship_evolution(
         for phase in phases_sorted:
             graph = phase_graphs[phase]
             for edge in graph.get("edges", []):
-                if (edge["from"] == from_name and
-                    edge["to"] == to_name and
-                    edge["type"] == rel_type):
+                if edge["from"] == from_name and edge["to"] == to_name and edge["type"] == rel_type:
                     phase_strengths[phase] = edge.get("strength", 0.0)
                     break
 
@@ -854,19 +864,21 @@ def detect_relationship_evolution(
         else:
             direction = "疏远"
 
-        evolutions.append({
-            "from": from_name,
-            "to": to_name,
-            "type": rel_type,
-            "direction": direction,
-            "delta": round(delta, 3),
-            "phase_strengths": phase_strengths,
-            "description": (
-                f"与{to_name}的{rel_type}关系从{present_phases[0]}时期"
-                f"({first_strength:.2f})到{present_phases[-1]}时期"
-                f"({last_strength:.2f})，趋势：{direction}"
-            ),
-        })
+        evolutions.append(
+            {
+                "from": from_name,
+                "to": to_name,
+                "type": rel_type,
+                "direction": direction,
+                "delta": round(delta, 3),
+                "phase_strengths": phase_strengths,
+                "description": (
+                    f"与{to_name}的{rel_type}关系从{present_phases[0]}时期"
+                    f"({first_strength:.2f})到{present_phases[-1]}时期"
+                    f"({last_strength:.2f})，趋势：{direction}"
+                ),
+            }
+        )
 
     return evolutions
 
@@ -874,6 +886,7 @@ def detect_relationship_evolution(
 # ──────────────────────────────────────────────
 # 文件读取
 # ──────────────────────────────────────────────
+
 
 def load_text(filepath: str, fmt: str = "markdown") -> list[tuple[str, str]]:
     """加载文本并按段落拆分"""
@@ -907,10 +920,24 @@ def load_text(filepath: str, fmt: str = "markdown") -> list[tuple[str, str]]:
 # ──────────────────────────────────────────────
 
 # 这些「对话对象」值不指向具体身份，不能作为关系节点
-_PLACEHOLDER_INTERLOCUTORS = frozenset({
-    "", "未知", "无", "独白", "未标注", "未标注场景", "旁白", "自言自语",
-    "-", "—", "N/A", "n/a", "none", "null",
-})
+_PLACEHOLDER_INTERLOCUTORS = frozenset(
+    {
+        "",
+        "未知",
+        "无",
+        "独白",
+        "未标注",
+        "未标注场景",
+        "旁白",
+        "自言自语",
+        "-",
+        "—",
+        "N/A",
+        "n/a",
+        "none",
+        "null",
+    }
+)
 
 
 def _resolve_interlocutor(raw: object, db: dict, aliases: dict) -> str | None:
@@ -982,9 +1009,7 @@ def _infer_line_relations(
         line_id = line.get("id") or f"L{idx:03d}"
 
         mentioned = set(extract_entities(text, db, aliases))
-        interlocutor = _resolve_interlocutor(
-            line.get("context", {}).get("interlocutor"), db, aliases
-        )
+        interlocutor = _resolve_interlocutor(line.get("context", {}).get("interlocutor"), db, aliases)
 
         others: set[str] = set(mentioned)
         if interlocutor:
@@ -1003,14 +1028,19 @@ def _infer_line_relations(
             for pat, rel_type in _SPEAKER_PATTERNS:
                 if re.search(pat, text):
                     semantic_pairs.add((character, other))
-                    inferred.append((phase, {
-                        "from": character,
-                        "to": other,
-                        "type": rel_type,
-                        "confidence": _calc_confidence(text, pat),
-                        "source": line_id,
-                        "context": text[:100],
-                    }))
+                    inferred.append(
+                        (
+                            phase,
+                            {
+                                "from": character,
+                                "to": other,
+                                "type": rel_type,
+                                "confidence": _calc_confidence(text, pat),
+                                "source": line_id,
+                                "context": text[:100],
+                            },
+                        )
+                    )
 
     # 第二遍：dialogue / mention
     for line_id, phase, text, _mentioned, others, interlocutor in line_infos:
@@ -1018,15 +1048,20 @@ def _infer_line_relations(
             if (character, other) in semantic_pairs:
                 continue
             is_dialogue = other == interlocutor
-            inferred.append((phase, {
-                "from": character,
-                "to": other,
-                "type": "dialogue" if is_dialogue else "mention",
-                # 单行证据置 low，由 merge_relationships 按证据条数升级
-                "confidence": "low",
-                "source": line_id,
-                "context": text[:100],
-            }))
+            inferred.append(
+                (
+                    phase,
+                    {
+                        "from": character,
+                        "to": other,
+                        "type": "dialogue" if is_dialogue else "mention",
+                        # 单行证据置 low，由 merge_relationships 按证据条数升级
+                        "confidence": "low",
+                        "source": line_id,
+                        "context": text[:100],
+                    },
+                )
+            )
 
     return inferred
 
@@ -1076,8 +1111,7 @@ def generate_contextual_relationships(
     aliases = alias_map or _ALIAS_MAP_BUILTIN
 
     lines = context.get("annotated_lines", [])
-    character = normalize_name(context.get("character", "unknown"), db, aliases) \
-        or context.get("character", "unknown")
+    character = normalize_name(context.get("character", "unknown"), db, aliases) or context.get("character", "unknown")
 
     # 按时期分组文本
     phase_texts: dict[str, list[str]] = defaultdict(list)
@@ -1099,18 +1133,14 @@ def generate_contextual_relationships(
 
     # 提取全局关系（关键词分类，行为不变）
     global_text = "\n".join(all_texts)
-    global_typed = extract_relationships_from_text(
-        global_text, "context:global", db, aliases
-    )
+    global_typed = extract_relationships_from_text(global_text, "context:global", db, aliases)
 
     # 已有分类关系的对不再产 mention（信息重复；dialogue 保留——直接对话
     # 是独立于关键词的证据）
     typed_pairs = {(r["from"], r["to"]) for r in global_typed}
     typed_pairs |= {(t, f) for t, f in typed_pairs}
     inferred_global = [
-        rel
-        for _phase, rel in inferred
-        if rel["type"] != "mention" or (rel["from"], rel["to"]) not in typed_pairs
+        rel for _phase, rel in inferred if rel["type"] != "mention" or (rel["from"], rel["to"]) not in typed_pairs
     ]
 
     global_rels = global_typed + inferred_global
@@ -1128,18 +1158,14 @@ def generate_contextual_relationships(
         if phase == "unknown" or len(texts) < 3:
             continue
         phase_text = "\n".join(texts)
-        phase_rels = extract_relationships_from_text(
-            phase_text, f"context:phase:{phase}", db, aliases
-        )
+        phase_rels = extract_relationships_from_text(phase_text, f"context:phase:{phase}", db, aliases)
         # 与全局口径一致：已有分类关系的对不重复产 mention
         phase_typed_pairs = {(r["from"], r["to"]) for r in phase_rels}
         phase_typed_pairs |= {(t, f) for t, f in phase_typed_pairs}
         phase_rels.extend(
             rel
             for ph, rel in inferred
-            if ph == phase and (
-                rel["type"] != "mention" or (rel["from"], rel["to"]) not in phase_typed_pairs
-            )
+            if ph == phase and (rel["type"] != "mention" or (rel["from"], rel["to"]) not in phase_typed_pairs)
         )
         if phase_rels:
             phase_graph = merge_relationships(phase_rels, db)
@@ -1170,9 +1196,7 @@ def generate_contextual_relationships(
         phase_info = {}
         for phase, graph in phase_graphs.items():
             for p_edge in graph.get("edges", []):
-                if (p_edge["from"] == edge["from"] and
-                    p_edge["to"] == edge["to"] and
-                    p_edge["type"] == edge["type"]):
+                if p_edge["from"] == edge["from"] and p_edge["to"] == edge["to"] and p_edge["type"] == edge["type"]:
                     phase_info[phase] = {
                         "confidence": p_edge["confidence"],
                         "source_count": p_edge.get("source_count", 1),
@@ -1182,15 +1206,44 @@ def generate_contextual_relationships(
 
         # 检查是否有演变
         for traj in trajectories:
-            if (traj["from"] == edge["from"] and
-                traj["to"] == edge["to"] and
-                traj["type"] == edge["type"]):
+            if traj["from"] == edge["from"] and traj["to"] == edge["to"] and traj["type"] == edge["type"]:
                 entry["trajectory"] = traj["evolution"]
                 break
 
         annotated_relations.append(entry)
 
+    # 图级摘要：给只想看结论的消费者（人 / 提示词）一个稳定入口，
+    # 完整边仍以 annotated_relations 为准。
+    by_type: dict[str, int] = defaultdict(int)
+    for rel in annotated_relations:
+        by_type[rel.get("type", "unknown")] += 1
+    top_relations = sorted(
+        annotated_relations,
+        key=lambda r: (r.get("strength") or 0, r.get("confidence") or 0),
+        reverse=True,
+    )[:5]
+
+    summary = {
+        "character": character,
+        "edge_count": len(annotated_relations),
+        "by_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
+        "typed_edge_count": len(global_typed),
+        "inferred_edge_count": len(inferred_global),
+        "phase_count": len(phase_graphs),
+        "trajectory_count": len(trajectories),
+        "top_relations": [
+            {
+                "from": r.get("from"),
+                "to": r.get("to"),
+                "type": r.get("type"),
+                "strength": r.get("strength"),
+            }
+            for r in top_relations
+        ],
+    }
+
     return {
+        "summary": summary,
         "global_graph": global_graph,
         "phase_graphs": phase_graphs,
         "trajectories": trajectories,
@@ -1249,9 +1302,7 @@ def compute_relation_trajectories(
             found = False
             confidence = None
             for p_edge in graph.get("edges", []):
-                if (p_edge["from"] == from_name and
-                    p_edge["to"] == to_name and
-                    p_edge["type"] == rel_type):
+                if p_edge["from"] == from_name and p_edge["to"] == to_name and p_edge["type"] == rel_type:
                     found = True
                     confidence = p_edge["confidence"]
                     break
@@ -1285,27 +1336,25 @@ def compute_relation_trajectories(
         for phase in phases_sorted:
             graph = phase_graphs[phase]
             for p_edge in graph.get("edges", []):
-                if (p_edge["from"] == from_name and
-                    p_edge["to"] == to_name and
-                    p_edge["type"] != rel_type):
+                if p_edge["from"] == from_name and p_edge["to"] == to_name and p_edge["type"] != rel_type:
                     type_changes.append((phase, p_edge["type"]))
 
         if type_changes:
-            change_desc = "、".join(
-                f"{phase}时期为{t}" for phase, t in type_changes
-            )
+            change_desc = "、".join(f"{phase}时期为{t}" for phase, t in type_changes)
             if evolution:
                 evolution += f"；同时{change_desc}"
             else:
                 evolution = f"关系类型存在变化：{change_desc}"
 
         if evolution:
-            trajectories.append({
-                "from": from_name,
-                "to": to_name,
-                "type": rel_type,
-                "evolution": evolution,
-            })
+            trajectories.append(
+                {
+                    "from": from_name,
+                    "to": to_name,
+                    "type": rel_type,
+                    "evolution": evolution,
+                }
+            )
 
     return trajectories
 
@@ -1313,6 +1362,7 @@ def compute_relation_trajectories(
 # ──────────────────────────────────────────────
 # CLI
 # ──────────────────────────────────────────────
+
 
 def main():
     cli.require_assets()
@@ -1368,13 +1418,12 @@ def main():
         report = {
             "mode": "contextual",
             "character": context.get("character", "unknown"),
+            # 图级摘要（边数/类型分布/最强边），完整边见 context.json 的 annotated_relations
+            "summary": result["summary"],
             "global_edges": len(result["global_graph"].get("edges", [])),
             "global_nodes": len(result["global_graph"].get("nodes", [])),
             "inferred_edges": result["inferred_edges"],
-            "phase_graphs": {
-                phase: len(graph.get("edges", []))
-                for phase, graph in result["phase_graphs"].items()
-            },
+            "phase_graphs": {phase: len(graph.get("edges", [])) for phase, graph in result["phase_graphs"].items()},
             "trajectories": result["trajectories"],
             "annotated_relations_count": len(result["annotated_relations"]),
         }

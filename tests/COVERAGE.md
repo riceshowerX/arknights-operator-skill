@@ -26,49 +26,56 @@ python -m pytest tests/ --cov=tools --cov-report=xml
 - **统计范围**：`source = ["tools"]`（仅统计 tools 目录）
 - **排除项**：`__init__.py`、`if __name__ == "__main__"`、`pragma: no cover` 标记的代码
 
-## 当前基线（v3.6.1 · 实测快照）
+## 当前基线（v3.7.0 · 实测快照）
 
 > 数字由 `python -m pytest tests/ --cov=tools --cov-branch` 实测生成，口径与
-> `pyproject.toml` 的 `branch = true` 一致。**不要手改数字**：测试增删后请重跑并整体替换本表。
-> 快照时间：v3.6.1 收口时（含 `tests/test_regression_v360.py` 与 `tests/test_regression_v361.py`）。
+> `pyproject.toml` 的 `branch = true` 一致。
+> 快照时间：v3.7.0（含 `tests/test_v370.py` 与 `tests/test_validators_coverage.py`）。
 
 | 指标 | 实测 | 说明 |
 |---|---|---|
-| 用例数 | **327 passed** | v3.6.0 为 311 |
-| 行覆盖（Stmts） | **54.71%**（2888 / 5279） | 语句覆盖 |
-| 分支覆盖（Branch） | **43.59%**（1081 / 2480） | 需 `branch = true` 才统计 |
-| **综合（Cover）** | **51.15%** | `(2888 + 1081) / (5279 + 2480)`，即 CI 门禁口径 |
+| 用例数 | **410 passed** | v3.6.3 为 356 |
+| 行覆盖（Stmts） | **66.40%**（3696 / 5566） | 语句覆盖 |
+| 分支覆盖（Branch） | **56.49%**（1489 / 2636） | 需 `branch = true` 才统计 |
+| **综合（Cover）** | **63.22%** | `(3696 + 1489) / (5566 + 2636)`，即 CI 门禁口径 |
 
-**CI 门禁：`--cov-fail-under=44`**，是「地板值」（floor）：低于 44% 说明有实质回退，必须修复；
-高于 44% 属正常波动，不设上行门禁，真实提升由后续用例自然完成。
-（v3.6.0 之前 CI 无覆盖率门禁。定门禁时实测综合为 44.87%，取 45 会卡在边界上成为假门槛，
-故取 44 留出缓冲；随后 QA 补充 `test_regression_v360.py` 后已升至 47.04%，余量充足。）
+**CI 门禁：`--cov-fail-under=58`**（v3.7.0 由 44 上调）。当前综合 63.22%，
+余量约 5.2 个百分点：门禁本身已能挡住「删测试/大段代码无覆盖」的回退，
+又不会因为个别模块重构就误报。
 
 ### 模块明细（综合覆盖率降序）
 
 | 模块 | 行覆盖 | 分支覆盖 | 综合 | 语句数 |
 |---|---|---|---|---|
-| `constants.py` | 100% | 100% | 100.00% | 47 |
-| `artifacts.py` | 82% | 100% | 81.82% | 11 |
-| `shared_utils.py` | 77% | 75% | 76.45% | 242 |
-| `data_injector.py` | 80% | 66% | 75.29% | 281 |
+| `constants.py` | 100% | 0% | 100.00% | 49 |
+| `artifacts.py` | 82% | 0% | 81.82% | 11 |
+| `context_annotator.py` | 78% | 73% | 76.26% | 256 |
+| `data_injector.py` | 81% | 68% | 76.19% | 302 |
+| `persona_validator.py` | 81% | 66% | 75.41% | 612 |
+| `shared_utils.py` | 77% | 72% | 75.23% | 298 |
+| `temporal_slicer.py` | 77% | 63% | 72.60% | 308 |
+| `relationship_graph.py` | 73% | 69% | 71.67% | 612 |
 | `semantic_matcher.py` | 74% | 62% | 70.39% | 165 |
-| `context_annotator.py` | 70% | 65% | 68.20% | 209 |
-| `assets.py` | 72% | 50% | 67.00% | 78 |
-| `skill_writer.py` | 64% | 53% | 60.28% | 144 |
-| `dialogue_fingerprint.py` | 64% | 52% | 59.95% | 511 |
-| `story_extractor.py` | 58% | 48% | 54.65% | 219 |
-| `phase_inferrer.py` | 56% | 46% | 52.58% | 274 |
-| `temporal_slicer.py` | 55% | 36% | 49.21% | 266 |
-| `pipeline.py` | 53% | 34% | 48.69% | 296 |
-| `speech_act_analyzer.py` | 44% | 38% | 41.67% | 240 |
-| `relationship_graph.py` | 39% | 28% | 35.20% | 537 |
+| `canon_checker.py` | 68% | 66% | 67.59% | 330 |
+| `assets.py` | 72% | 50% | 66.94% | 95 |
+| `dialogue_fingerprint.py` | 64% | 53% | 60.20% | 516 |
+| `phase_inferrer.py` | 62% | 56% | 60.00% | 309 |
+| `skill_writer.py` | 63% | 53% | 59.91% | 152 |
+| `pipeline.py` | 59% | 40% | 54.98% | 310 |
+| `story_extractor.py` | 58% | 48% | 54.57% | 225 |
+| `speech_act_analyzer.py` | 44% | 38% | 41.55% | 241 |
+| `prts_client.py` | 48% | 20% | 40.52% | 113 |
+| `game_data_parser.py` | 44% | 27% | 39.18% | 443 |
+| `cli.py` | 40% | 20% | 36.00% | 40 |
 | `version_manager.py` | 37% | 28% | 34.51% | 179 |
-| `game_data_parser.py` | 39% | 23% | 34.40% | 437 |
-| `prts_client.py` | 40% | 15% | 33.33% | 110 |
-| `cli.py` | 32% | 0% | 26.00% | 40 |
-| `canon_checker.py` | 26% | 19% | 23.74% | 288 |
-| `persona_validator.py` | 25% | 18% | 22.55% | 577 |
+
+### v3.7.0 覆盖率变化
+
+| 模块 | v3.6.3 | v3.7.0 | 说明 |
+|---|---|---|---|
+| `persona_validator.py` | 27.49% | 75.41% | 补多切片验证、推荐生成、CLI 全链路用例 |
+| `canon_checker.py` | 40.51% | 67.59% | 补误解库加载、交叉验证、来源加载、正则安全用例 |
+| 全项目综合 | 54.79% | 63.22% | 两个核心验证器从「几乎没测」变成主路径有覆盖 |
 
 ## 提升方向
 

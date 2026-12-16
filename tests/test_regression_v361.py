@@ -30,6 +30,7 @@ from shared_utils import load_json_safe  # noqa: E402
 # 构造工具
 # ──────────────────────────────────────────────
 
+
 def _voice(idx: int, text: str, interlocutor: str | None, phase: str = "babel") -> dict:
     return {
         "id": f"V{idx:03d}",
@@ -67,6 +68,7 @@ def _find(result: dict, to: str, rel_type: str) -> dict | None:
 # T1 dialogue 边：interlocutor 是元数据级证据
 # ──────────────────────────────────────────────
 
+
 class TestDialogueEdges:
     def test_interlocutor_produces_dialogue_edge(self):
         lines = [_voice(i, "台词内容。", "博士") for i in range(3)]
@@ -93,9 +95,7 @@ class TestDialogueEdges:
     def test_unresolved_interlocutor_kept_as_node(self):
         """剧情里的「坚强的孩子」不在名库中，但它是真实对话对象，不能丢"""
         lines = [_voice(i, "台词。", "坚强的孩子") for i in range(4)]
-        result = relationship_graph.generate_contextual_relationships(
-            _context(lines, character="W")
-        )
+        result = relationship_graph.generate_contextual_relationships(_context(lines, character="W"))
         edge = _find(result, "坚强的孩子", "dialogue")
         assert edge is not None, "非名库对话对象被错误丢弃（召回缺口）"
         assert len(edge["sources"]) == 4
@@ -104,6 +104,7 @@ class TestDialogueEdges:
 # ──────────────────────────────────────────────
 # T2 mention 边：同行文本提及已知角色
 # ──────────────────────────────────────────────
+
 
 class TestMentionEdges:
     def test_text_mention_produces_mention_edge(self):
@@ -126,8 +127,7 @@ class TestMentionEdges:
         lines = [_voice(0, "凯尔希是我最信任的战友。", "博士")]
         result = relationship_graph.generate_contextual_relationships(_context(lines))
         doctor = [e for e in _edges(result) if e["to"] == "博士"]
-        assert doctor and all(e["type"] == "dialogue" for e in doctor), \
-            f"对话对象被错误赋予句内语义词: {doctor}"
+        assert doctor and all(e["type"] == "dialogue" for e in doctor), f"对话对象被错误赋予句内语义词: {doctor}"
 
     def test_character_self_mention_not_an_edge(self):
         """角色在台词里提到自己不构成关系"""
@@ -140,11 +140,10 @@ class TestMentionEdges:
 # T3 置信度与强度：证据越多越强，但比关键词分类保守
 # ──────────────────────────────────────────────
 
+
 class TestConfidenceAndStrength:
     def test_confidence_scales_with_evidence(self):
-        one = relationship_graph.generate_contextual_relationships(
-            _context([_voice(0, "台词。", "博士")])
-        )
+        one = relationship_graph.generate_contextual_relationships(_context([_voice(0, "台词。", "博士")]))
         four = relationship_graph.generate_contextual_relationships(
             _context([_voice(i, "台词。", "博士") for i in range(4)])
         )
@@ -169,21 +168,33 @@ class TestConfidenceAndStrength:
 
     def test_enrich_respects_precomputed_strength(self):
         """enrich 的文本共现口径不得覆盖推断边已算好的 strength"""
-        graph = {"edges": [{
-            "from": "特蕾西娅", "to": "博士", "type": "dialogue",
-            "sources": ["V000", "V001", "V002", "V003"], "strength": 0.47,
-        }]}
-        out = relationship_graph.enrich_edges_with_strength(
-            graph, ["特蕾西娅对博士说话。"] * 5
-        )
+        graph = {
+            "edges": [
+                {
+                    "from": "特蕾西娅",
+                    "to": "博士",
+                    "type": "dialogue",
+                    "sources": ["V000", "V001", "V002", "V003"],
+                    "strength": 0.47,
+                }
+            ]
+        }
+        out = relationship_graph.enrich_edges_with_strength(graph, ["特蕾西娅对博士说话。"] * 5)
         assert out["edges"][0]["strength"] == 0.47
 
     def test_typed_edge_still_gets_cooccurrence_strength(self):
         """关键词分类边（无预置 strength）仍走原 enrich 口径，行为不回退"""
-        graph = {"edges": [{
-            "from": "特蕾西娅", "to": "阿米娅", "type": "trust",
-            "sources": ["a"], "confidence": "low",
-        }]}
+        graph = {
+            "edges": [
+                {
+                    "from": "特蕾西娅",
+                    "to": "阿米娅",
+                    "type": "trust",
+                    "sources": ["a"],
+                    "confidence": "low",
+                }
+            ]
+        }
         out = relationship_graph.enrich_edges_with_strength(graph, ["特蕾西娅信任阿米娅。"])
         assert isinstance(out["edges"][0]["strength"], float)
 
@@ -191,6 +202,7 @@ class TestConfidenceAndStrength:
 # ──────────────────────────────────────────────
 # T4 真实样例端到端：本修复的最终验收口径
 # ──────────────────────────────────────────────
+
 
 class TestRealSampleRecall:
     def test_te_lei_xi_ya_has_doctor_dialogue_edge(self):
@@ -224,11 +236,11 @@ class TestRealSampleRecall:
 # T5 确定性：同一输入在任何进程输出逐字节一致
 # ──────────────────────────────────────────────
 
+
 class TestDeterminism:
     def test_same_input_same_output(self):
         lines = [_voice(i, "阿米娅与凯尔希在会议室。", "博士") for i in range(5)]
         context = _context(lines)
         a = relationship_graph.generate_contextual_relationships(context)
         b = relationship_graph.generate_contextual_relationships(context)
-        assert json.dumps(a, ensure_ascii=False, sort_keys=True) == \
-            json.dumps(b, ensure_ascii=False, sort_keys=True)
+        assert json.dumps(a, ensure_ascii=False, sort_keys=True) == json.dumps(b, ensure_ascii=False, sort_keys=True)

@@ -46,7 +46,7 @@ def exit_code_for(result: dict[str, Any] | None) -> int:
     if not isinstance(result, dict):
         return EXIT_OK
     # 用法/前置错误优先：需要用户确认也是「参数不足」的一种
-    if result.get("confirm_required"):
+    if result.get("confirm_required") or result.get("usage_error"):
         return EXIT_USAGE
     if result.get("success") is False:
         return EXIT_FAILURE

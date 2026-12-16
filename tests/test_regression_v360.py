@@ -161,8 +161,7 @@ class TestStoryDoubleRead:
             return True
 
         monkeypatch.setattr(pipeline, "run_tool", fake_run_tool)
-        cfg = pipeline.PipelineConfig(name="测试", slug="test-op", output_dir=str(work),
-                                      mode=pipeline.MODE_FUNCTION)
+        cfg = pipeline.PipelineConfig(name="测试", slug="test-op", output_dir=str(work), mode=pipeline.MODE_FUNCTION)
         assert pipeline.PipelineRunner(cfg).step_annotate() is True
         return calls
 
@@ -315,19 +314,21 @@ class TestDataInjectorDoubleRead:
 
     def test_new_relation_schema_outputs_real_names(self, tmp_path):
         """新格式 annotated_relations[{from,to,type,confidence,sources}]"""
-        base = self._write_context(tmp_path, {
-            "annotated_relations": [
-                {
-                    "from": "W",
-                    "to": "凯尔希",
-                    "type": "trust",
-                    "confidence": "high",
-                    "sources": ["S001", "S002"],
-                }
-            ]
-        })
-        out = data_injector.generate_data_context("double-read", base_dir=str(base),
-                                                  sections=["relationships"])
+        base = self._write_context(
+            tmp_path,
+            {
+                "annotated_relations": [
+                    {
+                        "from": "W",
+                        "to": "凯尔希",
+                        "type": "trust",
+                        "confidence": "high",
+                        "sources": ["S001", "S002"],
+                    }
+                ]
+            },
+        )
+        out = data_injector.generate_data_context("double-read", base_dir=str(base), sections=["relationships"])
         assert "**凯尔希**" in out, "新格式关系对象名未被读到（P1-3 回归）"
         assert "强度 0.90" in out, f"confidence=high 应映射为 0.90，实际输出:\n{out}"
         assert "2 条证据" in out
@@ -335,18 +336,20 @@ class TestDataInjectorDoubleRead:
 
     def test_legacy_relation_schema_still_works(self, tmp_path):
         """旧格式 relations[{target,strength,evidence_count}] 输出必须保持等价"""
-        base = self._write_context(tmp_path, {
-            "relations": [
-                {
-                    "target": "阿米娅",
-                    "relation_type": "bond",
-                    "strength": 0.75,
-                    "evidence_count": 3,
-                }
-            ]
-        })
-        out = data_injector.generate_data_context("double-read", base_dir=str(base),
-                                                  sections=["relationships"])
+        base = self._write_context(
+            tmp_path,
+            {
+                "relations": [
+                    {
+                        "target": "阿米娅",
+                        "relation_type": "bond",
+                        "strength": 0.75,
+                        "evidence_count": 3,
+                    }
+                ]
+            },
+        )
+        out = data_injector.generate_data_context("double-read", base_dir=str(base), sections=["relationships"])
         assert "**阿米娅**" in out
         assert "强度 0.75" in out
         assert "3 条证据" in out
@@ -354,14 +357,16 @@ class TestDataInjectorDoubleRead:
 
     def test_situation_distribution_under_stats(self, tmp_path):
         """分布数据在 stats 下时必须输出「场景分布」（P1-4）"""
-        base = self._write_context(tmp_path, {
-            "stats": {
-                "situation_distribution": {"casual": 12, "battle": 3},
-                "interlocutor_distribution": {"博士": 9},
-            }
-        })
-        out = data_injector.generate_data_context("double-read", base_dir=str(base),
-                                                  sections=["context"])
+        base = self._write_context(
+            tmp_path,
+            {
+                "stats": {
+                    "situation_distribution": {"casual": 12, "battle": 3},
+                    "interlocutor_distribution": {"博士": 9},
+                }
+            },
+        )
+        out = data_injector.generate_data_context("double-read", base_dir=str(base), sections=["context"])
         assert "场景分布" in out, f"stats 下的 situation_distribution 未被读到:\n{out}"
         assert "- casual: 12 条" in out
         assert "- 博士: 9 条" in out
@@ -382,9 +387,17 @@ class TestCliExitCodes:
     """退出码三值语义：0 成功 / 1 运行期失败 / 2 用法或前置错误。"""
 
     def test_delete_missing_skill_returns_1(self, tmp_path):
-        result = _run_tool("skill_writer", [
-            "--action", "delete", "--slug", "no-such-slug", "--base-dir", str(tmp_path),
-        ])
+        result = _run_tool(
+            "skill_writer",
+            [
+                "--action",
+                "delete",
+                "--slug",
+                "no-such-slug",
+                "--base-dir",
+                str(tmp_path),
+            ],
+        )
         assert result.returncode == 1, result.stdout + result.stderr
         assert "不存在" in result.stdout
 
@@ -394,25 +407,48 @@ class TestCliExitCodes:
         (skill_dir / "SKILL.md").write_text("# x\n", encoding="utf-8")
         (skill_dir / ARTIFACT.META).write_text('{"slug": "guarded-op"}', encoding="utf-8")
 
-        result = _run_tool("skill_writer", [
-            "--action", "delete", "--slug", "guarded-op", "--base-dir", str(tmp_path),
-        ])
+        result = _run_tool(
+            "skill_writer",
+            [
+                "--action",
+                "delete",
+                "--slug",
+                "guarded-op",
+                "--base-dir",
+                str(tmp_path),
+            ],
+        )
         assert result.returncode == 2, result.stdout + result.stderr
         assert skill_dir.exists(), "未确认删除时不得真的删除目录"
 
     def test_rollback_missing_version_returns_1(self, tmp_path):
         (tmp_path / "guarded-op" / "versions").mkdir(parents=True)
-        result = _run_tool("version_manager", [
-            "--action", "rollback", "--slug", "guarded-op", "--version", "v9.9",
-            "--base-dir", str(tmp_path),
-        ])
+        result = _run_tool(
+            "version_manager",
+            [
+                "--action",
+                "rollback",
+                "--slug",
+                "guarded-op",
+                "--version",
+                "v9.9",
+                "--base-dir",
+                str(tmp_path),
+            ],
+        )
         assert result.returncode == 1, result.stdout + result.stderr
         assert "v9.9" in result.stdout
 
     def test_data_injector_missing_operator_returns_1(self, tmp_path):
-        result = _run_tool("data_injector", [
-            "--slug", "no-such-slug", "--base-dir", str(tmp_path),
-        ])
+        result = _run_tool(
+            "data_injector",
+            [
+                "--slug",
+                "no-such-slug",
+                "--base-dir",
+                str(tmp_path),
+            ],
+        )
         assert result.returncode == 1, result.stdout + result.stderr
 
 
@@ -496,8 +532,9 @@ class TestDeterminism:
         comparison = self._slice(20, 12.0, 20.0, 20.0, {"assert": 2, "command": 8, "question": 5})
 
         first = [d["metric"] for d in temporal_slicer.compare_metrics(baseline, comparison)]
-        second = [d["metric"] for d in temporal_slicer.compare_metrics(
-            self._slice(20, 20.0, 10.0, 10.0, acts_b), comparison)]
+        second = [
+            d["metric"] for d in temporal_slicer.compare_metrics(self._slice(20, 20.0, 10.0, 10.0, acts_b), comparison)
+        ]
         assert first == second
 
     def test_compare_metrics_order_is_stable_across_processes(self):
@@ -506,14 +543,20 @@ class TestDeterminism:
         只断言「等于 sorted」在单进程里不够：两个键的 set 迭代顺序可能恰好
         是字典序。四类行为 + 跨进程对比才能稳定暴露「取消 sorted」的回归。
         """
-        baseline = {"line_count": 60, "avg_sentence_length": 20.0, "ellipsis_pct": 10.0,
-                    "negation_pct": 10.0,
-                    "speech_act_distribution": {"assert": 40, "command": 10,
-                                                "question": 10, "threat": 0}}
-        comparison = {"line_count": 60, "avg_sentence_length": 12.0, "ellipsis_pct": 20.0,
-                      "negation_pct": 20.0,
-                      "speech_act_distribution": {"assert": 0, "command": 20,
-                                                  "question": 20, "threat": 20}}
+        baseline = {
+            "line_count": 60,
+            "avg_sentence_length": 20.0,
+            "ellipsis_pct": 10.0,
+            "negation_pct": 10.0,
+            "speech_act_distribution": {"assert": 40, "command": 10, "question": 10, "threat": 0},
+        }
+        comparison = {
+            "line_count": 60,
+            "avg_sentence_length": 12.0,
+            "ellipsis_pct": 20.0,
+            "negation_pct": 20.0,
+            "speech_act_distribution": {"assert": 0, "command": 20, "question": 20, "threat": 20},
+        }
         expected = [
             "avg_sentence_length",
             "ellipsis_pct",
@@ -663,14 +706,19 @@ class TestEndToEndSmoke:
             def _step(self):
                 executed.append(name)
                 return True
+
             return _step
 
         for step_name in ("fetch", "annotate", "analyze", "validate", "write"):
             monkeypatch.setattr(pipeline.PipelineRunner, f"step_{step_name}", _record(step_name))
 
         cfg = pipeline.PipelineConfig(
-            name="W", slug="w", output_dir=str(work),
-            mode=pipeline.MODE_FUNCTION, skip_fetch=True, resume=True,
+            name="W",
+            slug="w",
+            output_dir=str(work),
+            mode=pipeline.MODE_FUNCTION,
+            skip_fetch=True,
+            resume=True,
         )
         assert pipeline.PipelineRunner(cfg).run_full() is True
 

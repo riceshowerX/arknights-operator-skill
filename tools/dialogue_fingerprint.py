@@ -62,66 +62,160 @@ _SENTENCE_DELIMITERS = "。！？；…—"
 
 _EMOTION_LEXICON_BUILTIN: dict[str, list[tuple[str, float]]] = {
     "温柔": [
-        ("温柔", 1.0), ("轻声", 0.8), ("微笑", 0.9), ("柔和", 0.7),
-        ("温暖", 0.8), ("关怀", 1.0), ("呵护", 1.2), ("怜惜", 1.1),
-        ("注视", 0.5), ("轻抚", 1.0), ("低声", 0.6), ("柔声", 0.9),
-        ("安抚", 1.0), ("慈爱", 1.2),
+        ("温柔", 1.0),
+        ("轻声", 0.8),
+        ("微笑", 0.9),
+        ("柔和", 0.7),
+        ("温暖", 0.8),
+        ("关怀", 1.0),
+        ("呵护", 1.2),
+        ("怜惜", 1.1),
+        ("注视", 0.5),
+        ("轻抚", 1.0),
+        ("低声", 0.6),
+        ("柔声", 0.9),
+        ("安抚", 1.0),
+        ("慈爱", 1.2),
     ],
     "悲伤": [
-        ("悲伤", 1.2), ("哀伤", 1.2), ("沉默", 0.6), ("叹息", 0.9),
-        ("泪水", 1.0), ("遗憾", 0.8), ("失去", 1.0), ("怀念", 0.9),
-        ("痛", 1.0), ("消逝", 1.0), ("陨落", 1.3), ("永别", 1.5),
-        ("哀悼", 1.2), ("沉痛", 1.3),
+        ("悲伤", 1.2),
+        ("哀伤", 1.2),
+        ("沉默", 0.6),
+        ("叹息", 0.9),
+        ("泪水", 1.0),
+        ("遗憾", 0.8),
+        ("失去", 1.0),
+        ("怀念", 0.9),
+        ("痛", 1.0),
+        ("消逝", 1.0),
+        ("陨落", 1.3),
+        ("永别", 1.5),
+        ("哀悼", 1.2),
+        ("沉痛", 1.3),
     ],
     "愤怒": [
-        ("愤怒", 1.2), ("不可饶恕", 1.5), ("绝不允许", 1.4), ("休想", 1.0),
-        ("愚蠢", 0.8), ("可恶", 1.0), ("不可原谅", 1.5), ("暴怒", 1.4),
-        ("愤慨", 1.2), ("痛恨", 1.4), ("怒斥", 1.3),
+        ("愤怒", 1.2),
+        ("不可饶恕", 1.5),
+        ("绝不允许", 1.4),
+        ("休想", 1.0),
+        ("愚蠢", 0.8),
+        ("可恶", 1.0),
+        ("不可原谅", 1.5),
+        ("暴怒", 1.4),
+        ("愤慨", 1.2),
+        ("痛恨", 1.4),
+        ("怒斥", 1.3),
     ],
     "坚定": [
-        ("坚定", 1.0), ("决不", 1.1), ("一定", 0.7), ("必须", 0.7),
-        ("绝不", 1.1), ("无论如何", 1.0), ("必然", 0.9), ("必将", 1.0),
-        ("誓言", 1.2), ("誓约", 1.3), ("不动摇", 1.2), ("义无反顾", 1.3),
+        ("坚定", 1.0),
+        ("决不", 1.1),
+        ("一定", 0.7),
+        ("必须", 0.7),
+        ("绝不", 1.1),
+        ("无论如何", 1.0),
+        ("必然", 0.9),
+        ("必将", 1.0),
+        ("誓言", 1.2),
+        ("誓约", 1.3),
+        ("不动摇", 1.2),
+        ("义无反顾", 1.3),
         ("矢志", 1.4),
     ],
     "恐惧": [
-        ("恐惧", 1.2), ("害怕", 1.0), ("可怕", 0.9), ("战栗", 1.3),
-        ("颤抖", 1.0), ("不安", 0.8), ("危险", 0.7), ("惊惧", 1.2),
+        ("恐惧", 1.2),
+        ("害怕", 1.0),
+        ("可怕", 0.9),
+        ("战栗", 1.3),
+        ("颤抖", 1.0),
+        ("不安", 0.8),
+        ("危险", 0.7),
+        ("惊惧", 1.2),
         ("惶恐", 1.1),
     ],
     "希望": [
-        ("希望", 1.0), ("未来", 0.7), ("黎明", 0.9), ("明天", 0.6),
-        ("一定会", 1.0), ("终将", 0.9), ("曙光", 1.2), ("期盼", 1.0),
-        ("憧憬", 0.9), ("祈愿", 1.1), ("信念", 1.1), ("勇气", 1.0),
+        ("希望", 1.0),
+        ("未来", 0.7),
+        ("黎明", 0.9),
+        ("明天", 0.6),
+        ("一定会", 1.0),
+        ("终将", 0.9),
+        ("曙光", 1.2),
+        ("期盼", 1.0),
+        ("憧憬", 0.9),
+        ("祈愿", 1.1),
+        ("信念", 1.1),
+        ("勇气", 1.0),
     ],
     "孤独": [
-        ("孤独", 1.2), ("独自", 0.8), ("一个人", 0.7), ("无人", 0.7),
-        ("寂寞", 1.0), ("空旷", 0.6), ("遥远", 0.5), ("漂泊", 0.9),
-        ("流浪", 0.9), ("形单影只", 1.3), ("孑然", 1.2),
+        ("孤独", 1.2),
+        ("独自", 0.8),
+        ("一个人", 0.7),
+        ("无人", 0.7),
+        ("寂寞", 1.0),
+        ("空旷", 0.6),
+        ("遥远", 0.5),
+        ("漂泊", 0.9),
+        ("流浪", 0.9),
+        ("形单影只", 1.3),
+        ("孑然", 1.2),
     ],
     "信任": [
-        ("信任", 1.0), ("相信", 0.9), ("托付", 1.2), ("交付", 0.9),
-        ("依靠", 0.8), ("在一起", 0.7), ("同行", 0.8), ("深信", 1.2),
-        ("依赖", 0.8), ("无条件", 1.0),
+        ("信任", 1.0),
+        ("相信", 0.9),
+        ("托付", 1.2),
+        ("交付", 0.9),
+        ("依靠", 0.8),
+        ("在一起", 0.7),
+        ("同行", 0.8),
+        ("深信", 1.2),
+        ("依赖", 0.8),
+        ("无条件", 1.0),
     ],
     "嘲讽": [
-        ("呵", 0.8), ("可笑", 1.0), ("有趣", 0.6), ("愚蠢", 1.2),
-        ("天真", 0.9), ("不自量力", 1.3), ("滑稽", 1.0), ("嗤笑", 1.2),
-        ("嘲讽", 1.2), ("讥讽", 1.2), ("轻蔑", 1.1),
+        ("呵", 0.8),
+        ("可笑", 1.0),
+        ("有趣", 0.6),
+        ("愚蠢", 1.2),
+        ("天真", 0.9),
+        ("不自量力", 1.3),
+        ("滑稽", 1.0),
+        ("嗤笑", 1.2),
+        ("嘲讽", 1.2),
+        ("讥讽", 1.2),
+        ("轻蔑", 1.1),
     ],
     "绝望": [
-        ("无望", 1.5), ("徒劳", 1.2), ("终焉", 1.3), ("末日", 1.3),
-        ("注定", 0.9), ("无法改变", 1.2), ("深渊", 1.1), ("绝望", 1.5),
+        ("无望", 1.5),
+        ("徒劳", 1.2),
+        ("终焉", 1.3),
+        ("末日", 1.3),
+        ("注定", 0.9),
+        ("无法改变", 1.2),
+        ("深渊", 1.1),
+        ("绝望", 1.5),
         ("万劫不复", 1.5),
     ],
     "自豪": [
-        ("骄傲", 1.0), ("荣耀", 1.1), ("自豪", 1.2), ("无愧", 0.9),
-        ("辉煌", 1.0), ("伟大", 0.8), ("传承", 0.7), ("使命", 0.8),
+        ("骄傲", 1.0),
+        ("荣耀", 1.1),
+        ("自豪", 1.2),
+        ("无愧", 0.9),
+        ("辉煌", 1.0),
+        ("伟大", 0.8),
+        ("传承", 0.7),
+        ("使命", 0.8),
     ],
     "眷恋": [
-        ("眷恋", 1.2), ("不舍", 1.0), ("留恋", 1.0), ("牵挂", 0.9),
-        ("思念", 1.0), ("故乡", 0.7), ("家园", 0.8), ("归处", 1.0),
-        ("依恋", 1.1), ("难舍", 1.2),
+        ("眷恋", 1.2),
+        ("不舍", 1.0),
+        ("留恋", 1.0),
+        ("牵挂", 0.9),
+        ("思念", 1.0),
+        ("故乡", 0.7),
+        ("家园", 0.8),
+        ("归处", 1.0),
+        ("依恋", 1.1),
+        ("难舍", 1.2),
     ],
 }
 
@@ -184,6 +278,7 @@ QUESTION = ["？", "?"]
 # 核心分析函数（7 维度）
 # ──────────────────────────────────────────────
 
+
 def load_dialogues(filepath: str, fmt: str = "plain") -> list[dict]:
     """
     加载对话数据
@@ -206,9 +301,7 @@ def load_dialogues(filepath: str, fmt: str = "plain") -> list[dict]:
             # 尝试从 game_data_parser 输出格式提取
             if "archives" in data:
                 return [
-                    {"label": a.get("index", ""), "text": a.get("text", "")}
-                    for a in data["archives"]
-                    if a.get("text")
+                    {"label": a.get("index", ""), "text": a.get("text", "")} for a in data["archives"] if a.get("text")
                 ]
         return []
 
@@ -227,7 +320,7 @@ def load_dialogues(filepath: str, fmt: str = "plain") -> list[dict]:
                     lines.append({"label": label.strip(), "text": text.strip()})
                     break
             else:
-                lines.append({"label": f"line_{i+1}", "text": line})
+                lines.append({"label": f"line_{i + 1}", "text": line})
         return lines
 
     elif fmt == "csv":
@@ -241,7 +334,7 @@ def load_dialogues(filepath: str, fmt: str = "plain") -> list[dict]:
             if len(parts) == 2:
                 lines.append({"label": parts[0].strip(), "text": parts[1].strip()})
             elif len(parts) == 1 and parts[0].strip():
-                lines.append({"label": f"line_{i+1}", "text": parts[0].strip()})
+                lines.append({"label": f"line_{i + 1}", "text": parts[0].strip()})
         return lines
 
     else:
@@ -376,10 +469,12 @@ def _top_category(counter: Counter) -> str:
 # 维度 8：口头禅与标志性短语检测
 # ──────────────────────────────────────────────
 
-# 过滤用正则：纯标点/纯空白/纯数字的 n-gram（与 3.x 的内联正则逐字符一致，勿改）
-_PUNCT_ONLY_RE = re.compile(r"^[\s\d。！？…，、；：\u201c\u201d\u2018\u2019（）\u002d\u3000]+$")
+# 过滤用正则：纯标点/纯空白/纯数字的 n-gram（含 ASCII 标点，修复 "....." 等漏过滤）
+_PUNCT_ONLY_RE = re.compile(
+    r"^[\s\d。！？…，、；：.,!?;:\"'“”‘’()（）\[\]【】「」『』《》〈〉·•～~\-—–_/\\|*#@%&+=<>￥$]+$"
+)
 # n-gram 首/尾若为分句标点则一定被过滤（廉价前置判断，与 _PUNCT_ONLY_RE 同义）
-_PUNCT_EDGE = "。！？…，、；："
+_PUNCT_EDGE = "。！？…，、；：.!?,;:"
 
 
 def analyze_catchphrases(dialogues: list[dict], min_count: int = 3) -> dict:
@@ -405,7 +500,7 @@ def analyze_catchphrases(dialogues: list[dict], min_count: int = 3) -> dict:
         # 提取 2~5 gram
         for n in range(2, 6):
             for i in range(len(text) - n + 1):
-                gram = text[i:i + n]
+                gram = text[i : i + n]
                 # 前置判断（廉价，结论与下面两条等价）：首/尾是分句标点则必然被过滤
                 if gram[0] in _PUNCT_EDGE or gram[-1] in _PUNCT_EDGE:
                     continue
@@ -426,12 +521,14 @@ def analyze_catchphrases(dialogues: list[dict], min_count: int = 3) -> dict:
         significance = freq / _CN_CHAR_FREQ_BASELINE if _CN_CHAR_FREQ_BASELINE > 0 else 0
 
         if significance > 2.0:  # 至少是基线的 2 倍
-            signature_phrases.append({
-                "phrase": gram,
-                "count": count,
-                "frequency_per_line": round(freq, 3),
-                "significance": round(significance, 1),
-            })
+            signature_phrases.append(
+                {
+                    "phrase": gram,
+                    "count": count,
+                    "frequency_per_line": round(freq, 3),
+                    "significance": round(significance, 1),
+                }
+            )
 
         # 最多保留 20 个
         if len(signature_phrases) >= 20:
@@ -597,9 +694,7 @@ def _collect_all_metrics(dialogues: list[dict]) -> dict:
         if has_question and has_rhetorical:
             rhetorical_question += 1
 
-        if any(w in text for w in _METAPHOR_WORDS) or any(
-            pat.search(text) for pat in _DARK_METAPHOR_PATTERNS
-        ):
+        if any(w in text for w in _METAPHOR_WORDS) or any(pat.search(text) for pat in _DARK_METAPHOR_PATTERNS):
             metaphor += 1
 
         comma_phrases = re.split(r"[，、；]", text)
@@ -884,8 +979,7 @@ def _result_natural_imagery(m: dict) -> dict:
         "density_per_line": density,
         "density_level": density_level,
         "category_distribution": {
-            k: round(v / total_nature * 100, 1)
-            for k, v in m["nature_category_counts"].most_common()
+            k: round(v / total_nature * 100, 1) for k, v in m["nature_category_counts"].most_common()
         },
         "top_5_words": dict(m["nature_top_words"].most_common(5)),
         "interpretation": f"自然意象密度{density_level}（{density}个/句），偏好{_top_category(m['nature_category_counts'])}意象",  # noqa: E501  (中文消息折行破坏可读性)
@@ -895,6 +989,7 @@ def _result_natural_imagery(m: dict) -> dict:
 # ──────────────────────────────────────────────
 # 主分析流程
 # ──────────────────────────────────────────────
+
 
 def generate_fingerprint(dialogues: list[dict], operator_name: str = "unknown") -> dict:
     """
@@ -958,6 +1053,7 @@ def _generate_summary(dimensions: dict) -> str:
 # ──────────────────────────────────────────────
 # 语境化分析（升级新增）
 # ──────────────────────────────────────────────
+
 
 def _lines_to_dialogues(annotated_lines: list[dict], source_filter: str | None = None) -> list[dict]:
     """将 context.json 的 annotated_lines 转为 fingerprint 兼容的 dialogues 格式
@@ -1067,68 +1163,80 @@ def compute_shifts(global_fp: dict, slices: dict) -> dict:
         s_avg = slice_dims.get("1_sentence_length", {}).get("avg_length", 0)
         if g_avg > 0 and abs(s_avg - g_avg) / g_avg > 0.3:
             direction = "偏短" if s_avg < g_avg else "偏长"
-            diff_items.append({
-                "dimension": "sentence_length",
-                "global_avg": g_avg,
-                "slice_avg": s_avg,
-                "shift": direction,
-                "magnitude": round(abs(s_avg - g_avg) / g_avg, 2),
-            })
+            diff_items.append(
+                {
+                    "dimension": "sentence_length",
+                    "global_avg": g_avg,
+                    "slice_avg": s_avg,
+                    "shift": direction,
+                    "magnitude": round(abs(s_avg - g_avg) / g_avg, 2),
+                }
+            )
 
         # 省略号频率偏移
         g_ell = global_dims.get("2_pause_markers", {}).get("ellipsis_pct", 0)
         s_ell = slice_dims.get("2_pause_markers", {}).get("ellipsis_pct", 0)
         if g_ell > 0 and abs(s_ell - g_ell) / g_ell > 0.4:
             direction = "更多沉默" if s_ell > g_ell else "更少沉默"
-            diff_items.append({
-                "dimension": "ellipsis",
-                "global_pct": g_ell,
-                "slice_pct": s_ell,
-                "shift": direction,
-                "magnitude": round(abs(s_ell - g_ell) / g_ell, 2),
-            })
+            diff_items.append(
+                {
+                    "dimension": "ellipsis",
+                    "global_pct": g_ell,
+                    "slice_pct": s_ell,
+                    "shift": direction,
+                    "magnitude": round(abs(s_ell - g_ell) / g_ell, 2),
+                }
+            )
         elif g_ell == 0 and s_ell > 20:
             # 全局无省略号但切片有明显省略号使用
-            diff_items.append({
-                "dimension": "ellipsis",
-                "global_pct": g_ell,
-                "slice_pct": s_ell,
-                "shift": "出现沉默标记（全局无）",
-                "magnitude": round(s_ell / 100, 2),
-            })
+            diff_items.append(
+                {
+                    "dimension": "ellipsis",
+                    "global_pct": g_ell,
+                    "slice_pct": s_ell,
+                    "shift": "出现沉默标记（全局无）",
+                    "magnitude": round(s_ell / 100, 2),
+                }
+            )
 
         # 情感主导偏移
         g_dom = global_dims.get("4_emotion_vocabulary", {}).get("dominant", "")
         s_dom = slice_dims.get("4_emotion_vocabulary", {}).get("dominant", "")
         if g_dom and s_dom and g_dom != s_dom:
-            diff_items.append({
-                "dimension": "emotion_dominant",
-                "global_dominant": g_dom,
-                "slice_dominant": s_dom,
-                "shift": f"从'{g_dom}'偏移到'{s_dom}'",
-            })
+            diff_items.append(
+                {
+                    "dimension": "emotion_dominant",
+                    "global_dominant": g_dom,
+                    "slice_dominant": s_dom,
+                    "shift": f"从'{g_dom}'偏移到'{s_dom}'",
+                }
+            )
 
         # 否定句频率偏移
         g_neg = global_dims.get("5_rhetoric_patterns", {}).get("negation_pct", 0)
         s_neg = slice_dims.get("5_rhetoric_patterns", {}).get("negation_pct", 0)
         if g_neg > 0 and abs(s_neg - g_neg) / g_neg > 0.4:
             direction = "更多否定" if s_neg > g_neg else "更少否定"
-            diff_items.append({
-                "dimension": "negation",
-                "global_pct": g_neg,
-                "slice_pct": s_neg,
-                "shift": direction,
-                "magnitude": round(abs(s_neg - g_neg) / g_neg, 2),
-            })
+            diff_items.append(
+                {
+                    "dimension": "negation",
+                    "global_pct": g_neg,
+                    "slice_pct": s_neg,
+                    "shift": direction,
+                    "magnitude": round(abs(s_neg - g_neg) / g_neg, 2),
+                }
+            )
         elif g_neg == 0 and s_neg > 20:
             # 全局无否定句但切片有显著否定句使用
-            diff_items.append({
-                "dimension": "negation",
-                "global_pct": g_neg,
-                "slice_pct": s_neg,
-                "shift": "出现否定表达（全局无）",
-                "magnitude": round(s_neg / 100, 2),
-            })
+            diff_items.append(
+                {
+                    "dimension": "negation",
+                    "global_pct": g_neg,
+                    "slice_pct": s_neg,
+                    "shift": "出现否定表达（全局无）",
+                    "magnitude": round(s_neg / 100, 2),
+                }
+            )
 
         if diff_items:
             shifts[slice_key] = diff_items
@@ -1139,6 +1247,7 @@ def compute_shifts(global_fp: dict, slices: dict) -> dict:
 # ──────────────────────────────────────────────
 # CLI
 # ──────────────────────────────────────────────
+
 
 def main():
     parser = argparse.ArgumentParser(

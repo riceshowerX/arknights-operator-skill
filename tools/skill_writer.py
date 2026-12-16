@@ -167,24 +167,23 @@ def list_skills(base_dir: str | None = None) -> dict:
                 print(f"警告：无法读取 {meta_path}", file=sys.stderr)
                 meta = {}
 
-            skills.append({
-                "name": meta.get("name", skill_dir.name),
-                "slug": meta.get("slug", skill_dir.name),
-                "version": meta.get("version", "unknown"),
-                "game": meta.get("profile", {}).get("game", "明日方舟"),
-                "faction": meta.get("profile", {}).get("faction", "unknown"),
-                "identity": meta.get("profile", {}).get("identity", "unknown"),
-                "created_at": meta.get("created_at", "unknown"),
-                "updated_at": meta.get("updated_at", "unknown"),
-                "path": str(skill_dir)
-            })
+            skills.append(
+                {
+                    "name": meta.get("name", skill_dir.name),
+                    "slug": meta.get("slug", skill_dir.name),
+                    "version": meta.get("version", "unknown"),
+                    "game": meta.get("profile", {}).get("game", "明日方舟"),
+                    "faction": meta.get("profile", {}).get("faction", "unknown"),
+                    "identity": meta.get("profile", {}).get("identity", "unknown"),
+                    "created_at": meta.get("created_at", "unknown"),
+                    "updated_at": meta.get("updated_at", "unknown"),
+                    "path": str(skill_dir),
+                }
+            )
         else:
-            skills.append({
-                "name": skill_dir.name,
-                "slug": skill_dir.name,
-                "version": "unknown",
-                "path": str(skill_dir)
-            })
+            skills.append(
+                {"name": skill_dir.name, "slug": skill_dir.name, "version": "unknown", "path": str(skill_dir)}
+            )
 
     return {"success": True, "skills": skills}
 
@@ -221,19 +220,12 @@ def delete_skill(slug: str, base_dir: str | None = None, force: bool = False) ->
     missing = _validate_skill_dir(skill_dir)
 
     if not force:
-        return {
-            "success": False,
-            "error": "需要 --force 参数确认删除",
-            "confirm_required": True
-        }
+        return {"success": False, "error": "需要 --force 参数确认删除", "confirm_required": True}
 
     # 删除目录
     shutil.rmtree(skill_dir)
 
-    result = {
-        "success": True,
-        "deleted": slug
-    }
+    result = {"success": True, "deleted": slug}
     if missing:
         result["note"] = f"删除前目录不完整，缺少: {', '.join(missing)}"
 
@@ -283,9 +275,14 @@ description: "{safe_name} — 明日方舟角色 Skill（Knowledge + 5 层 Perso
 """
 
 
-def create_default_skill(slug: str, name: str, name_en: str = "",
-                         base_dir: str | None = None,
-                         force_skill_md: bool = False) -> dict:
+def create_default_skill(
+    slug: str,
+    name: str,
+    name_en: str = "",
+    base_dir: str | None = None,
+    force_skill_md: bool = False,
+    output_dir: str | None = None,
+) -> dict:
     """
     创建默认的 Skill 目录结构
 
@@ -301,12 +298,15 @@ def create_default_skill(slug: str, name: str, name_en: str = "",
         name_en: 角色英文名
         base_dir: 基础目录；None 时用 assets.default_base_dir()
         force_skill_md: 是否强制重写已存在的 SKILL.md
+        output_dir: 直接指定 Skill 目录（如 /tmp/w-demo）；给出时优先于
+            base_dir / slug。用于输出目录末级名与 slug 不一致的调用方
+            （pipeline 的 --output-dir 契约）。
 
     Returns:
         结果字典（含 skill_md 字段说明是否写入/重写）
     """
     slug = validate_slug(slug)
-    skill_dir = _resolve_base_dir(base_dir) / slug
+    skill_dir = Path(output_dir) if output_dir else _resolve_base_dir(base_dir) / slug
     versions_dir = skill_dir / "versions"
 
     # 创建目录（parents=True：支持 /tmp/a/b/c 这类深层路径）
@@ -328,16 +328,12 @@ def create_default_skill(slug: str, name: str, name_en: str = "",
             "faction": "unknown",
             "identity": "unknown",
             "mbti": "unknown",
-            "key_relationships": []
+            "key_relationships": [],
         },
-        "tags": {
-            "personality": [],
-            "leadership": [],
-            "philosophy": []
-        },
+        "tags": {"personality": [], "leadership": [], "philosophy": []},
         "impression": "",
         "knowledge_sources": [],
-        "corrections_count": 0
+        "corrections_count": 0,
     }
 
     meta_path = skill_dir / "meta.json"
@@ -382,9 +378,13 @@ def main():
     parser.add_argument("--name", help="角色名称")
     parser.add_argument("--name-en", default="", help="角色英文名称")
     parser.add_argument("--base-dir", default=None, help="基础目录（默认 <项目根>/operators）")
+    parser.add_argument(
+        "--output-dir", default=None, help="直接指定 Skill 目录（优先于 --base-dir / --slug 的拼接结果）"
+    )
     parser.add_argument("--force", action="store_true", help="强制删除")
-    parser.add_argument("--force-skill-md", action="store_true",
-                        help="create 时强制重写已存在的 SKILL.md（默认不覆盖）")
+    parser.add_argument(
+        "--force-skill-md", action="store_true", help="create 时强制重写已存在的 SKILL.md（默认不覆盖）"
+    )
 
     args = parser.parse_args()
 
@@ -394,15 +394,23 @@ def main():
         result = list_skills(args.base_dir)
     elif args.action == "delete":
         if not args.slug:
-            print("错误：需要指定 --slug")
-            sys.exit(1)
+            result = {"success": False, "usage_error": True, "error": "需要指定 --slug"}
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            cli.finish(result)
         result = delete_skill(args.slug, args.base_dir, args.force)
     elif args.action == "create":
         if not args.slug or not args.name:
-            print("错误：需要指定 --slug 和 --name")
-            sys.exit(1)
-        result = create_default_skill(args.slug, args.name, args.name_en, args.base_dir,
-                                      force_skill_md=args.force_skill_md)
+            result = {"success": False, "usage_error": True, "error": "需要指定 --slug 和 --name"}
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            cli.finish(result)
+        result = create_default_skill(
+            args.slug,
+            args.name,
+            args.name_en,
+            args.base_dir,
+            force_skill_md=args.force_skill_md,
+            output_dir=args.output_dir,
+        )
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
     cli.finish(result)

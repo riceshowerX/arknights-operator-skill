@@ -56,15 +56,14 @@ def _normalize_version(version: str) -> str:
     if m2:
         return f"v{m2.group(1)}.0"
 
-    raise ValueError(
-        f"无法解析版本号 '{version}'，合法格式: v1, v1.0, 1, 1.0"
-    )
+    raise ValueError(f"无法解析版本号 '{version}'，合法格式: v1, v1.0, 1, 1.0")
 
 
 # 版本号内部表示（方便比较）
 @dataclass
 class _SemVer:
     """简化语义版本（仅 major.minor）"""
+
     major: int
     minor: int
 
@@ -196,15 +195,10 @@ def backup_version(slug: str, base_dir: str | None = None) -> dict:
         meta["backup_at"] = backup_at
         atomic_write_json(meta_path, meta)
 
-    return {
-        "success": True,
-        "version": version_name,
-        "path": str(version_dir)
-    }
+    return {"success": True, "version": version_name, "path": str(version_dir)}
 
 
-def rollback_version(slug: str, version: str, base_dir: str | None = None,
-                     backup_before: bool = False) -> dict:
+def rollback_version(slug: str, version: str, base_dir: str | None = None, backup_before: bool = False) -> dict:
     """
     回滚到指定版本
 
@@ -281,10 +275,7 @@ def list_versions(slug: str, base_dir: str | None = None) -> dict:
         if v_dir.is_dir() and v_dir.name.startswith("v"):
             # 读取版本信息
             meta_path = v_dir / "meta.json"
-            version_info = {
-                "name": v_dir.name,
-                "path": str(v_dir)
-            }
+            version_info = {"name": v_dir.name, "path": str(v_dir)}
             if meta_path.exists():
                 meta = load_json_safe(meta_path) or {}
                 version_info["created"] = meta.get("created_at", "unknown")

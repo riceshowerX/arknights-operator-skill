@@ -4,10 +4,10 @@
 
 明日方舟角色蒸馏工具，将游戏角色转化为结构化 AI Skill。采用 Knowledge + Persona 双轨分离架构，五层优先级 Persona 结构，支持资料导入、语境化分析、对话纠正和版本管理。
 
-**版本**: 3.6.1（单一来源：pyproject.toml；变更见 `CHANGELOG.md`）
+**版本**: 3.7.0（单一来源：pyproject.toml；变更见 `CHANGELOG.md`）
 **技术栈**: Python 3 (标准库), Markdown, JSON
 **已验证角色**: 特蕾西娅 (operators/te-lei-xi-ya/), W (operators/w/)
-**测试**: `python3 -m pytest tests/ -v` (327 项通过 + 0 skipped，含多阵营泛化测试、v3.5.1/v3.6.0/v3.6.1 回归测试；类型检查 `mypy tools/` 0 错误)
+**测试**: `python3 -m pytest tests/ -v` (410 项通过 + 0 skipped，含多阵营泛化测试、v3.5.1/v3.6.0/v3.6.1/v3.6.2/v3.6.3/v3.7.0 回归测试；类型检查 `mypy tools/` 0 错误)
 **质量门禁**: `python3 -m ruff check tools/ tests/`（0 违规）
 **工程配置**: `pyproject.toml` (含 ruff、mypy、pytest 配置)
 
@@ -105,7 +105,7 @@ shared_utils.py  ←── 所有工具
 | `game_data_parser.py` | PRTS Wiki 数据获取 | `--source prts --name {角色名}` |
 | `story_extractor.py` | 剧情页面提取 | `--chapter {页面名} --character {角色名}` |
 | `phase_inferrer.py` | 多层级时期自动推断 | `--operator {干员名}` / `--chapter {章节名}` |
-| `context_annotator.py` | 语境化标注枢纽 | `--operator-json --story-json --knowledge-md --output` |
+| `context_annotator.py` | 语境化标注枢纽 | `--operator-json [--story-json] [--knowledge-md 可选] [--interactive] --output` |
 | `speech_act_analyzer.py` | 话语行为分类 | `--context-json` (语境化模式) |
 | `dialogue_fingerprint.py` | 8维语言指纹 | `--context-json` (语境化模式) |
 | `relationship_graph.py` | 关系图谱 + 时序轨迹 | `--context-json` (语境化模式) |
@@ -133,7 +133,7 @@ shared_utils.py  ←── 所有工具
 
 - `game_data_parser.py` 输出语音行使用 `label` 字段（不是 `title`）
 - `context_annotator.py` 已兼容 `label` 和 `title`，优先读取 `label`
-- `context.json` 的 `annotated_lines` 每条包含: `id, text, source, source_detail, context{phase, scene, interlocutor, situation_type}, speech_acts, emotion`
+- `context.json` 的 `annotated_lines` 每条包含: `id, text, source, source_detail, context{phase, phase_source, phase_confidence, scene, interlocutor, situation_type}, speech_acts, emotion`
 - `story_extractor.py` 输出格式为 dict: `{character, chapters[], dialogues[], phase_distribution, total_target_lines}`
 
 ## 时期自动推断机制（phase_inferrer.py）
@@ -150,8 +150,18 @@ shared_utils.py  ←── 所有工具
 | 3 | 章节代码映射 | `CHAPTER_PHASE_MAP` | ✅ | 如"BB-"→babel |
 | 4 | PRTS活动元数据 | `{{活动信息}}` 模板 | ❌ | 自动从活动页面提取 |
 | 5 | PRTS分类标签 | 干员页"属于XX的干员" | ❌ | 如"属于巴别塔的干员"→babel |
-| 6 | 内容聚类 | `CLUSTER_KEYWORDS` | ✅ | 关键词频率统计，需≥5条对话 |
-| 7 | 交互式CLI | 用户手动输入 | ✅ | `--interactive` 启用 |
+| 6 | 内容聚类 | `CLUSTER_KEYWORDS` | ✅ | 关键词频率统计，需≥5条对话；**至少命中 1 个强标记**才给结论，只有通用词返回 None |
+| 7 | 交互式CLI | 用户手动输入 | ✅ | `context_annotator.py --interactive` 逐条复核阶段置信度为 low/unknown 的行（语音+剧情；回车保留 / 输入时期覆盖 / q 结束） |
+
+### 证据分层与置信度（v3.7.0）
+
+- `PHASE_STRONG_MARKERS`：时期专有名词（切尔诺伯格、巴别塔、特蕾西娅、伦蒂尼姆、黑冠…），命中才算证据，权重 2。
+- `PHASE_WEAK_MARKERS`：全时期通用词（佣兵、矿石病、天灾、撤退、行动…），只作加权，权重 1。
+- `infer_phase_ensemble` 把 `strong_marker`（2.5）、`content_cluster`（2）、`chapter_code`（2）、
+  `operator_default`（1.5，**先验**）一起投票；先验单独胜出时 `phase_confidence` 记 `low`，
+  每行真实写入 `context.phase_source` / `context.phase_confidence`，`stats` 汇总
+  `phase_confidence_distribution` 与 `phase_low_confidence_ratio`。
+- 下游按置信度打折：`temporal_slicer` 对低置信占比 >50% 的切片跳过时期对比，原因写入 `rules_skipped`。
 
 ### 自动推断结果示例
 

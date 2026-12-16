@@ -122,18 +122,12 @@ class TestMultiFactionGeneralization(unittest.TestCase):
     def test_all_factions_covered(self):
         """确认测试覆盖至少 3 个不同阵营"""
         factions = {f[3] for f in OPERATORS_FIXTURES}
-        self.assertGreaterEqual(
-            len(factions), 3,
-            f"应覆盖至少 3 个阵营，实际: {factions}"
-        )
+        self.assertGreaterEqual(len(factions), 3, f"应覆盖至少 3 个阵营，实际: {factions}")
 
     def test_all_personality_types_distinct(self):
         """确认测试覆盖不同性格类型"""
         types = {f[4] for f in OPERATORS_FIXTURES}
-        self.assertGreaterEqual(
-            len(types), 3,
-            f"应覆盖至少 3 种性格类型，实际: {types}"
-        )
+        self.assertGreaterEqual(len(types), 3, f"应覆盖至少 3 种性格类型，实际: {types}")
 
     def test_fingerprints_are_distinct_across_factions(self):
         """不同阵营角色的对话指纹应有显著差异（验证非过拟合）"""
@@ -153,10 +147,7 @@ class TestMultiFactionGeneralization(unittest.TestCase):
             lengths[slug] = d1.get("avg_length", 0)
 
         unique_lengths = set(round(n) for n in lengths.values())
-        self.assertGreaterEqual(
-            len(unique_lengths), 2,
-            f"不同角色句式长度应差异明显，实际: {lengths}"
-        )
+        self.assertGreaterEqual(len(unique_lengths), 2, f"不同角色句式长度应差异明显，实际: {lengths}")
 
     def test_speech_act_analysis_works_for_all_factions(self):
         """话语行为分析对所有阵营角色均能产出有效画像"""
@@ -179,14 +170,9 @@ class TestMultiFactionGeneralization(unittest.TestCase):
                 for i, d in enumerate(dialogues)
             ]
             profile = build_speech_act_profile(annotated)
-            self.assertIsInstance(
-                profile, dict, f"{slug} 话语行为分析返回非 dict"
-            )
+            self.assertIsInstance(profile, dict, f"{slug} 话语行为分析返回非 dict")
             # 应包含某种行为统计字段
-            self.assertTrue(
-                len(profile) > 0,
-                f"{slug} 话语行为画像为空"
-            )
+            self.assertTrue(len(profile) > 0, f"{slug} 话语行为画像为空")
 
     def test_relationship_graph_handles_unknown_factions(self):
         """关系图谱对非萨卡兹阵营角色也能正常构建（不报错）"""
@@ -298,10 +284,7 @@ class TestMultiFactionGeneralization(unittest.TestCase):
                 parsed = parse_persona(str(persona_path))
                 self.assertIsInstance(parsed, dict, f"{slug} persona 解析失败")
                 self.assertIn("layer0_rules", parsed, f"{slug} 缺少 layer0_rules")
-                self.assertGreater(
-                    len(parsed["layer0_rules"]), 0,
-                    f"{slug} Layer 0 规则为空"
-                )
+                self.assertGreater(len(parsed["layer0_rules"]), 0, f"{slug} Layer 0 规则为空")
 
     def test_context_schema_validation_accepts_all_factions(self):
         """context.json schema 验证对不同阵营角色的数据均通过"""
@@ -334,10 +317,7 @@ class TestMultiFactionGeneralization(unittest.TestCase):
                 },
             }
             errors = validate_context(context)
-            self.assertEqual(
-                errors, [],
-                f"{slug}({faction}) context 验证失败: {errors}"
-            )
+            self.assertEqual(errors, [], f"{slug}({faction}) context 验证失败: {errors}")
 
 
 class TestFactionBehaviorConsistency(unittest.TestCase):
@@ -346,30 +326,27 @@ class TestFactionBehaviorConsistency(unittest.TestCase):
     def test_chen_uses_command_style(self):
         """龙门近卫局角色应多用命令式/短句"""
         from dialogue_fingerprint import generate_fingerprint
+
         fp = generate_fingerprint(CHEN_DIALOGUES, "陈陈华")
         d1 = fp.get("dimensions", {}).get("1_sentence_length", {})
         # 陈陈华句式应偏短
         avg_len = d1.get("avg_length", 999)
-        self.assertLess(
-            avg_len, 25,
-            f"陈陈华作为军人应句式简短，实际均值: {avg_len}"
-        )
+        self.assertLess(avg_len, 25, f"陈陈华作为军人应句式简短，实际均值: {avg_len}")
 
     def test_shihua_uses_ellipsis(self):
         """医疗治愈型角色应多用省略号"""
         from dialogue_fingerprint import generate_fingerprint
+
         fp = generate_fingerprint(SHIHUA_DIALOGUES, "诗华")
         d2 = fp.get("dimensions", {}).get("2_pause_markers", {})
         # 诗华对话中含 ...... 省略号，ellipsis_pct 应 > 0
         ellipsis_pct = d2.get("ellipsis_pct", 0)
-        self.assertGreater(
-            ellipsis_pct, 0,
-            "诗华作为温柔型角色应使用省略号"
-        )
+        self.assertGreater(ellipsis_pct, 0, "诗华作为温柔型角色应使用省略号")
 
     def test_heiyan_uses_precise_language(self):
         """科研型角色应较少使用情感词"""
         from dialogue_fingerprint import generate_fingerprint
+
         fp = generate_fingerprint(HEIYAN_DIALOGUES, "黑岩")
         d4 = fp.get("dimensions", {}).get("4_emotion_vocabulary", {})
         # 黑岩情感词密度应低于治愈型诗华
@@ -380,9 +357,9 @@ class TestFactionBehaviorConsistency(unittest.TestCase):
         shihua_density = d4_shihua.get("density", 0)
 
         self.assertLessEqual(
-            heiyan_density, shihua_density + 0.01,
-            f"黑岩(科研型)情感密度应 <= 诗华(治愈型)，"
-            f"实际 黑岩={heiyan_density} 诗华={shihua_density}"
+            heiyan_density,
+            shihua_density + 0.01,
+            f"黑岩(科研型)情感密度应 <= 诗华(治愈型)，实际 黑岩={heiyan_density} 诗华={shihua_density}",
         )
 
 

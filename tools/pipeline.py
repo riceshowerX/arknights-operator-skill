@@ -238,26 +238,37 @@ def run_tool(tool_name: str, args: list[str], description: str = "") -> bool:
 class PipelineConfig:
     """管线运行配置"""
 
-    name: str                          # 角色中文名
-    slug: str = ""                     # 角色 slug（留空则自动生成）
-    output_dir: str = ""               # 输出目录（留空则默认 operators/<slug>）
-    mode: str = MODE_SUBPROCESS        # 执行模式: subprocess / function
-    skip_fetch: bool = False           # 跳过 PRTS 数据获取
+    name: str  # 角色中文名
+    slug: str = ""  # 角色 slug（留空则自动生成）
+    output_dir: str = ""  # 输出目录（留空则默认 operators/<slug>）
+    mode: str = MODE_SUBPROCESS  # 执行模式: subprocess / function
+    skip_fetch: bool = False  # 跳过 PRTS 数据获取
     chapters: list[str] = field(default_factory=list)  # 手动指定的章节
-    discover: str | None = None     # 自动发现的页面前缀
-    resume: bool = False               # 断点续传
-    dry_run: bool = False              # 仅打印计划
-    strict: bool = False               # 严格模式：降级 warning 视为失败
+    discover: str | None = None  # 自动发现的页面前缀
+    resume: bool = False  # 断点续传
+    dry_run: bool = False  # 仅打印计划
+    strict: bool = False  # 严格模式：降级 warning 视为失败
     tool_timeout: int = DEFAULT_TOOL_TIMEOUT  # 单工具子进程超时（秒）
 
     def __post_init__(self) -> None:
         if not self.slug:
-            try:
-                from game_data_parser import to_slug
-                self.slug = to_slug(self.name)
-            except ImportError:
-                # game_data_parser 不可用时降级为简单 slug
-                self.slug = self.name.lower().replace(" ", "-")
+            if self.name:
+                try:
+                    from game_data_parser import to_slug
+
+                    self.slug = to_slug(self.name)
+                except ImportError:
+                    # game_data_parser 不可用时降级为简单 slug
+                    self.slug = self.name.lower().replace(" ", "-")
+            else:
+                # 兼容接口（step_analyze/step_validate）只传 output_dir、不传角色名：
+                # 用输出目录末级名作 slug，避免对空名字调用 to_slug("") 触发
+                # 「fallback op-da39a3ee」的错误日志。
+                import re
+
+                candidate = Path(self.output_dir).name.lower() if self.output_dir else ""
+                candidate = re.sub(r"[^a-z0-9-]+", "-", candidate).strip("-")
+                self.slug = candidate or "operator"
 
         validate_slug(self.slug)
 
@@ -281,10 +292,7 @@ def _step_completed(output_dir: str, step_name: str) -> bool:
     artifacts = _STEP_ARTIFACTS.get(step_name, [])
     if not artifacts:
         return False
-    return all(
-        (Path(output_dir) / f).exists() and (Path(output_dir) / f).stat().st_size > 0
-        for f in artifacts
-    )
+    return all((Path(output_dir) / f).exists() and (Path(output_dir) / f).stat().st_size > 0 for f in artifacts)
 
 
 class PipelineRunner:
@@ -412,8 +420,10 @@ class PipelineRunner:
     def step_annotate(self) -> bool:
         """步骤 2: 语境化标注
 
-        注意: context_annotator 需要 --knowledge-md（由 AI Agent 根据 knowledge_analyzer prompt 生成），
-        在全自动 pipeline 中此文件可能不存在。如果不存在，跳过此步骤并提示用户手动生成。
+        ``knowledge.md`` 是可选的：存在时用它提取时间线；不存在时照常标注，
+        仅 timeline 为空（不再硬编码其他角色的时间线，也不再跳过整步）。
+        这样新角色可以先跑 fetch → annotate → analyze 产出量化数据，
+        再由 AI Agent 基于量化数据生成 knowledge.md / persona.md。
         """
         cfg = self.config
         operator_json = str(Path(cfg.output_dir) / ARTIFACT.OPERATOR_DATA)
@@ -421,18 +431,7 @@ class PipelineRunner:
         context_json = str(Path(cfg.output_dir) / ARTIFACT.CONTEXT)
 
         if not Path(operator_json).exists():
-            logger.warning("%s 不存在，跳过语境标注", ARTIFACT.OPERATOR_DATA)
-            return True
-
-        if not Path(knowledge_md).exists():
-            builder = assets.prompt_file("knowledge_builder.md")
-            # 安装态也能给出真实路径（v3.6.1 起模板随 wheel 分发）；
-            # 找不到时给出通用指引而不是一个必然不存在的相对路径
-            hint = str(builder) if builder.exists() else "仓库内 prompts/knowledge_builder.md"
-            msg = (
-                "knowledge.md 不存在，跳过语境标注。"
-                f"请先使用 AI Agent 根据 {hint} 生成 knowledge.md"
-            )
+            msg = f"{ARTIFACT.OPERATOR_DATA} 不存在，跳过语境标注"
             if cfg.strict:
                 logger.error(msg + "（--strict 模式：视为失败）")
                 return False
@@ -440,10 +439,23 @@ class PipelineRunner:
             return True
 
         args = [
-            "--operator-json", operator_json,
-            "--knowledge-md", knowledge_md,
-            "--output", context_json,
+            "--operator-json",
+            operator_json,
+            "--output",
+            context_json,
         ]
+        if Path(knowledge_md).exists():
+            args.extend(["--knowledge-md", knowledge_md])
+        else:
+            builder = assets.prompt_file("knowledge_builder.md")
+            # 安装态也能给出真实路径（v3.6.1 起模板随 wheel 分发）；
+            # 找不到时给出通用指引而不是一个必然不存在的相对路径
+            hint = str(builder) if builder.exists() else "仓库内 tools/_prompts/knowledge_builder.md"
+            logger.info(
+                "knowledge.md 不存在，不加载时间线（标注继续）。"
+                "量化产物生成后，可用 AI Agent 根据 %s 生成 knowledge.md",
+                hint,
+            )
 
         # 添加 story JSON（双读：新文件名优先，旧 story.json 兜底并告警）
         story_json = Path(cfg.output_dir) / ARTIFACT.STORY
@@ -519,33 +531,50 @@ class PipelineRunner:
         # canon_checker: 使用 --sources 交叉验证 knowledge.md 和 persona.md
         sources = [p for p in [knowledge_md, persona_md] if Path(p).exists()]
         if sources:
-            results.append((
-                "canon_checker",
-                run_tool(
+            results.append(
+                (
                     "canon_checker",
-                    ["--sources"] + sources + [
-                        "--output", str(Path(cfg.output_dir) / ARTIFACT.VALIDATION),
-                    ],
-                    "设定一致性校验",
-                ),
-            ))
+                    run_tool(
+                        "canon_checker",
+                        ["--sources"]
+                        + sources
+                        + [
+                            "--output",
+                            str(Path(cfg.output_dir) / ARTIFACT.VALIDATION),
+                        ],
+                        "设定一致性校验",
+                    ),
+                )
+            )
 
         # persona_validator: 使用 --persona + --context-json
         if Path(persona_md).exists() and Path(context_json).exists():
-            results.append((
-                "persona_validator",
-                run_tool(
+            results.append(
+                (
                     "persona_validator",
-                    [
-                        "--persona", persona_md,
-                        "--context-json", context_json,
-                        "--output", str(Path(cfg.output_dir) / ARTIFACT.PERSONA_VALIDATION),
-                    ],
-                    "Persona 一致性验证",
-                ),
-            ))
+                    run_tool(
+                        "persona_validator",
+                        [
+                            "--persona",
+                            persona_md,
+                            "--context-json",
+                            context_json,
+                            "--output",
+                            str(Path(cfg.output_dir) / ARTIFACT.PERSONA_VALIDATION),
+                        ],
+                        "Persona 一致性验证",
+                    ),
+                )
+            )
 
         failed = [name for name, ok in results if not ok]
+        if not results:
+            msg = "没有可验证的源文件（knowledge.md / persona.md 均不存在），校验步骤未执行"
+            if cfg.strict:
+                logger.error(msg + "（--strict 模式：视为失败）")
+                return False
+            logger.warning(msg)
+            return True
         if failed:
             logger.error("校验工具失败: %s", failed)
             if cfg.strict:
@@ -566,10 +595,15 @@ class PipelineRunner:
         return run_tool(
             "skill_writer",
             [
-                "--action", "create",
-                "--slug", cfg.slug,
-                "--name", cfg.name,
-                "--base-dir", str(Path(cfg.output_dir).parent),
+                "--action",
+                "create",
+                "--slug",
+                cfg.slug,
+                "--name",
+                cfg.name,
+                # 直接指定完整目录：输出目录末级名不必等于 slug
+                "--output-dir",
+                cfg.output_dir,
             ],
             f"写入 Skill 文件: {cfg.slug}",
         )
@@ -666,14 +700,16 @@ def main():
         help="执行模式：subprocess（独立进程，默认）或 function（同进程，便于调试）",
     )
     parser.add_argument(
-        "--resume", action="store_true",
+        "--resume",
+        action="store_true",
         help="断点续传：检测已有中间产物，跳过已完成的步骤",
     )
     parser.add_argument("--dry-run", action="store_true", help="仅打印计划，不执行")
     parser.add_argument(
-        "--strict", action="store_true",
-        help="严格模式：将原本只 warning 的降级情况（如剧情提取失败、knowledge.md 缺失、"
-             "分析工具失败）视为失败，用于 CI 和自动化场景暴露隐藏问题",
+        "--strict",
+        action="store_true",
+        help="严格模式：将原本只 warning 的降级情况（如剧情提取失败、"
+        "无源文件可验证、分析工具失败）视为失败，用于 CI 和自动化场景暴露隐藏问题",
     )
     parser.add_argument(
         "--discover",

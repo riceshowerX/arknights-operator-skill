@@ -37,6 +37,7 @@ logger = setup_logging("temporal_slicer")
 # 切片构建
 # ──────────────────────────────────────────────
 
+
 def build_slices(context: dict) -> dict[str, list[dict]]:
     """按 period 切分 annotated_lines"""
     lines = context.get("annotated_lines", [])
@@ -56,6 +57,7 @@ def build_slices(context: dict) -> dict[str, list[dict]]:
 # ──────────────────────────────────────────────
 # 切片级指标计算
 # ──────────────────────────────────────────────
+
 
 def compute_slice_metrics(lines: list[dict]) -> dict:
     """计算单个切片的量化指标"""
@@ -84,12 +86,12 @@ def compute_slice_metrics(lines: list[dict]) -> dict:
     # 否定句频率
     negation_patterns = [
         r"(不|未|莫|别)\s*[是能为会有在到想需该]",
-        r"没有", r"无法", r"并非", r"绝不|决不",
+        r"没有",
+        r"无法",
+        r"并非",
+        r"绝不|决不",
     ]
-    negation_count = sum(
-        1 for t in texts
-        if any(re.search(p, t) for p in negation_patterns)
-    )
+    negation_count = sum(1 for t in texts if any(re.search(p, t) for p in negation_patterns))
     negation_pct = round(negation_count / total * 100, 1) if total else 0
 
     # 话语行为分布
@@ -126,6 +128,7 @@ def compute_slice_metrics(lines: list[dict]) -> dict:
 # 跨切片比较
 # ──────────────────────────────────────────────
 
+
 def compare_metrics(
     baseline: dict,
     comparison: dict,
@@ -159,8 +162,7 @@ def compare_metrics(
         因此在任意 ``PYTHONHASHSEED`` 下同一输入输出顺序一致。
     """
     insufficient_sample = (
-        baseline.get("line_count", 0) < MIN_SAMPLE_SIZE
-        or comparison.get("line_count", 0) < MIN_SAMPLE_SIZE
+        baseline.get("line_count", 0) < MIN_SAMPLE_SIZE or comparison.get("line_count", 0) < MIN_SAMPLE_SIZE
     )
 
     diffs: list[dict] = []
@@ -184,20 +186,23 @@ def compare_metrics(
         if not with_significance:
             return item
 
-        p_value = 1.0
-        effect_size = 0.0
+        p_value: float | None = None
+        effect_size: float | None = None
         if b_vals and c_vals and len(b_vals) >= 2 and len(c_vals) >= 2:
             _, p_value = _mann_whitney_u(b_vals, c_vals)
             effect_size = _cohen_d(b_vals, c_vals)
-        elif not insufficient_sample:
-            # 无原始数据时，用大样本正态近似做粗估
-            pct_change = (c_val - b_val) / b_val
-            effect_size = abs(pct_change) * 0.5
-            p_value = 0.04 if abs(pct_change) > 0.4 else 0.15
+        # 没有原始样本时不估算 p 值 / 效应量：此前用 (c-b)/b 硬编码 0.04/0.15
+        # 属于伪造统计量，现统一置 None，不声称统计显著。
 
-        item["significance"] = _classify_significance(p_value, effect_size, insufficient_sample)
-        item["p_value"] = round(p_value, 4)
-        item["effect_size"] = round(effect_size, 3)
+        if p_value is not None and effect_size is not None:
+            item["significance"] = _classify_significance(p_value, effect_size, insufficient_sample)
+            item["p_value"] = round(p_value, 4)
+            item["effect_size"] = round(effect_size, 3)
+        else:
+            item["significance"] = "low"
+            item["p_value"] = None
+            item["effect_size"] = None
+            item["test_note"] = "缺少原始样本，未执行统计检验（差异仅为描述性）"
         item["sample_warning"] = insufficient_sample
         return item
 
@@ -206,32 +211,48 @@ def compare_metrics(
     c_avg = comparison.get("avg_sentence_length", 0)
     if b_avg > 0 and abs(c_avg - b_avg) / b_avg > 0.25:
         direction = "偏短" if c_avg < b_avg else "偏长"
-        diffs.append(_continuous(
-            "avg_sentence_length", b_avg, c_avg,
-            (base_values or {}).get("sentence_lengths", []),
-            (comp_values or {}).get("sentence_lengths", []),
-            f"句式{direction}（{b_avg}→{c_avg}字）",
-        ))
+        diffs.append(
+            _continuous(
+                "avg_sentence_length",
+                b_avg,
+                c_avg,
+                (base_values or {}).get("sentence_lengths", []),
+                (comp_values or {}).get("sentence_lengths", []),
+                f"句式{direction}（{b_avg}→{c_avg}字）",
+            )
+        )
 
     # 省略号频率偏移
     b_ell = baseline.get("ellipsis_pct", 0)
     c_ell = comparison.get("ellipsis_pct", 0)
     if b_ell > 0 and abs(c_ell - b_ell) / b_ell > 0.3:
         direction = "增多" if c_ell > b_ell else "减少"
-        diffs.append(_continuous(
-            "ellipsis_pct", b_ell, c_ell, None, None,
-            f"沉默/停顿{direction}（{b_ell}%→{c_ell}%）",
-        ))
+        diffs.append(
+            _continuous(
+                "ellipsis_pct",
+                b_ell,
+                c_ell,
+                None,
+                None,
+                f"沉默/停顿{direction}（{b_ell}%→{c_ell}%）",
+            )
+        )
 
     # 否定句频率偏移
     b_neg = baseline.get("negation_pct", 0)
     c_neg = comparison.get("negation_pct", 0)
     if b_neg > 0 and abs(c_neg - b_neg) / b_neg > 0.3:
         direction = "增多" if c_neg > b_neg else "减少"
-        diffs.append(_continuous(
-            "negation_pct", b_neg, c_neg, None, None,
-            f"否定表达{direction}（{b_neg}%→{c_neg}%）",
-        ))
+        diffs.append(
+            _continuous(
+                "negation_pct",
+                b_neg,
+                c_neg,
+                None,
+                None,
+                f"否定表达{direction}（{b_neg}%→{c_neg}%）",
+            )
+        )
 
     # 话语行为分布偏移（遍历顺序固定为 type 字典序，避免 set 迭代顺序随 PYTHONHASHSEED 波动）
     b_acts = baseline.get("speech_act_distribution", {})
@@ -251,12 +272,10 @@ def compare_metrics(
                 "baseline_pct": round(b_pct * 100, 1),
                 "comparison_pct": round(c_pct * 100, 1),
                 "shift_pct": round(delta * 100, 1),
-                "interpretation": f"{label}行为{direction}（{round(b_pct*100,1)}%→{round(c_pct*100,1)}%）",
+                "interpretation": f"{label}行为{direction}（{round(b_pct * 100, 1)}%→{round(c_pct * 100, 1)}%）",
             }
             if with_significance:
-                item["significance"] = (
-                    "low" if insufficient_sample else "high" if abs(delta) > 0.2 else "medium"
-                )
+                item["significance"] = "low" if insufficient_sample else "high" if abs(delta) > 0.2 else "medium"
                 item["sample_warning"] = insufficient_sample
             diffs.append(item)
 
@@ -271,7 +290,7 @@ def compare_metrics(
 MIN_SAMPLE_SIZE = 5
 
 # 显著性阈值
-_ALPHA = 0.05   # 显著性水平
+_ALPHA = 0.05  # 显著性水平
 _ALPHA_STRICT = 0.01  # 严格显著性水平
 
 
@@ -329,8 +348,8 @@ def _mann_whitney_u(x: list[float], y: list[float]) -> tuple[float, float]:
     if var_u <= 0:
         var_u = n1 * n2 * (n1 + n2 + 1) / 12.0
 
-    # 连续性修正
-    z = abs(u - mean_u - 0.5) / math.sqrt(var_u) if var_u > 0 else 0.0
+    # 连续性修正：向均值方向收缩 0.5（u 取较小值，因此为 |u-mean|-0.5）
+    z = max(0.0, abs(u - mean_u) - 0.5) / math.sqrt(var_u) if var_u > 0 else 0.0
 
     # 标准正态 CDF 近似 (Abramowitz & Stegun)
     p_one_sided = _normal_cdf(-z)
@@ -351,12 +370,10 @@ def _normal_cdf(x: float) -> float:
 
     t = 1.0 / (1.0 + 0.2316419 * abs(x))
     d = 0.3989422804014327  # 1/sqrt(2*pi)
-    p = d * math.exp(-x * x / 2.0) * (
-        t * (0.319381530 +
-        t * (-0.356563782 +
-        t * (1.781477937 +
-        t * (-1.821255978 +
-        t * 1.330274429))))
+    p = (
+        d
+        * math.exp(-x * x / 2.0)
+        * (t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))))
     )
     return 1.0 - p if x > 0 else p
 
@@ -401,9 +418,9 @@ def _classify_significance(p_value: float, effect_size: float, insufficient: boo
     return "low"
 
 
-def compare_metrics_v2(baseline: dict, comparison: dict,
-                       baseline_values: dict | None = None,
-                       comparison_values: dict | None = None) -> list[dict]:
+def compare_metrics_v2(
+    baseline: dict, comparison: dict, baseline_values: dict | None = None, comparison_values: dict | None = None
+) -> list[dict]:
     """带统计显著性的切片比较（薄包装，委托 :func:`compare_metrics`）
 
     改进点（相对纯百分比比较）：
@@ -436,6 +453,7 @@ def compare_metrics_v2(baseline: dict, comparison: dict,
 # ──────────────────────────────────────────────
 # 情感弧线检测（升级新增）
 # ──────────────────────────────────────────────
+
 
 def detect_emotion_arc(
     slice_metrics: dict[str, dict],
@@ -482,22 +500,24 @@ def detect_emotion_arc(
         heaviness = ellipsis * 0.5 + negation * 0.3 - exclamation * 0.2
         emotion_scores.append(heaviness)
 
-        phase_details.append({
-            "phase": phase,
-            "heaviness": round(heaviness, 2),
-            "ellipsis_pct": ellipsis,
-            "negation_pct": negation,
-            "exclamation_pct": exclamation,
-        })
+        phase_details.append(
+            {
+                "phase": phase,
+                "heaviness": round(heaviness, 2),
+                "ellipsis_pct": ellipsis,
+                "negation_pct": negation,
+                "exclamation_pct": exclamation,
+            }
+        )
 
     # 检测趋势
     n = len(emotion_scores)
-    first_half = emotion_scores[:n // 2]
-    second_half = emotion_scores[n // 2:]
+    first_half = emotion_scores[: n // 2]
+    second_half = emotion_scores[n // 2 :]
 
     avg_first = sum(first_half) / len(first_half) if first_half else 0
     avg_second = sum(second_half) / len(second_half) if second_half else 0
-    avg_mid = sum(emotion_scores[n // 3:2 * n // 3]) / max(len(emotion_scores[n // 3:2 * n // 3]), 1)
+    avg_mid = sum(emotion_scores[n // 3 : 2 * n // 3]) / max(len(emotion_scores[n // 3 : 2 * n // 3]), 1)
 
     # 判断弧线类型
     if avg_first < avg_mid < avg_second:
@@ -532,13 +552,73 @@ def detect_emotion_arc(
 # 生成 Persona 规则
 # ──────────────────────────────────────────────
 
+# 最小规则样本量：低于此值的切片差异不生成规则（与统计检验门槛一致）
+MIN_RULE_SAMPLE_SIZE = MIN_SAMPLE_SIZE
+# 达到该样本量时置信度不打折；更小的样本按比例折减
+FULL_CONFIDENCE_SAMPLE_SIZE = 20
+
+# 切片里「低置信（含先验归属）」行数占比超过该值时，不参与时期对比：
+# 一条时期对比规则至少需要两边都有可判定的时期，否则就是把「默认归属」
+# 当成真实时期去做差分，得到的规则没有证据基础（旧版 W 的 5 条规则即如此）。
+MAX_LOW_CONFIDENCE_RATIO = 0.5
+
+
+def _low_confidence_ratio(lines: list[dict]) -> float:
+    """切片内时期置信度为 low/unknown 的行占比（无该字段时视为可信）。"""
+    if not lines:
+        return 0.0
+    low = sum(1 for line in lines if str(line.get("context", {}).get("phase_confidence", "high")) in ("low", "unknown"))
+    return round(low / len(lines), 3)
+
+
+def temporal_rule_eligibility(slices: dict[str, list[dict]]) -> dict[str, dict]:
+    """判定每个切片能否参与时期对比。
+
+    条件：样本量 ≥ MIN_RULE_SAMPLE_SIZE 且低置信占比 ≤ MAX_LOW_CONFIDENCE_RATIO。
+    """
+    eligibility: dict[str, dict] = {}
+    for phase, lines in slices.items():
+        ratio = _low_confidence_ratio(lines)
+        reason = ""
+        if len(lines) < MIN_RULE_SAMPLE_SIZE:
+            reason = f"样本量 {len(lines)} < {MIN_RULE_SAMPLE_SIZE}"
+        elif ratio > MAX_LOW_CONFIDENCE_RATIO:
+            reason = (
+                f"低置信时期占比 {ratio:.0%} > {MAX_LOW_CONFIDENCE_RATIO:.0%}（多为默认时期归属，不是可判定的时期证据）"
+            )
+        eligibility[phase] = {
+            "eligible": not reason,
+            "reason": reason,
+            "low_confidence_ratio": ratio,
+            "line_count": len(lines),
+        }
+    return eligibility
+
+
+def _sample_adjusted_confidence(raw_confidence: float, sample_size: int) -> float:
+    """按最小样本量折减置信度。
+
+    小切片（如 W 的 8 条 babel 台词）即使变化幅度 100%，也不应给出 0.95
+    的置信度；折减系数 = min(1, min(n_base, n_comp) / 20)。
+    """
+    factor = min(1.0, sample_size / FULL_CONFIDENCE_SAMPLE_SIZE)
+    return round(raw_confidence * factor, 3)
+
+
 def generate_temporal_rules(
     slices: dict[str, list[dict]],
     slice_metrics: dict[str, dict],
     timeline: list[dict],
+    skipped: dict[str, str] | None = None,
 ) -> list[dict]:
-    """从切片差异生成可写入 Persona Layer 2 的行为演变规则"""
+    """从切片差异生成可写入 Persona Layer 2 的行为演变规则
+
+    Args:
+        skipped: 可选出参；不可对比的相邻时期会写入
+            ``{"early→babel": "原因"}``，供 CLI 如实说明「为什么没有规则」。
+    """
     rules: list[dict] = []
+    eligibility = temporal_rule_eligibility(slices)
     phase_names = sorted(slice_metrics.keys())
 
     if len(phase_names) < 2:
@@ -557,19 +637,40 @@ def generate_temporal_rules(
 
     # 相邻时期比较（每对相邻时期）
     for i in range(1, len(ordered)):
-        prev = slice_metrics.get(ordered[i - 1], {})
-        current = slice_metrics.get(ordered[i], {})
+        prev_phase, cur_phase = ordered[i - 1], ordered[i]
+        prev = slice_metrics.get(prev_phase, {})
+        current = slice_metrics.get(cur_phase, {})
+        min_n = min(
+            len(slices.get(prev_phase, [])),
+            len(slices.get(cur_phase, [])),
+        )
+        if min_n < MIN_RULE_SAMPLE_SIZE:
+            continue  # 切片太小，不生成演变规则
+        ineligible = [
+            (p, eligibility.get(p, {}).get("reason", ""))
+            for p in (prev_phase, cur_phase)
+            if not eligibility.get(p, {}).get("eligible", True)
+        ]
+        if ineligible:
+            if skipped is not None:
+                skipped[f"{prev_phase}→{cur_phase}"] = "；".join(f"{p}: {reason}" for p, reason in ineligible)
+            continue
         diffs = compare_metrics(prev, current)
 
         for diff in diffs:
-            rule_text = f"{ordered[i]}时期相比{ordered[i-1]}时期：{diff['interpretation']}"
-            rules.append({
-                "rule": rule_text,
-                "layer": 2,
-                "metric": diff["metric"],
-                "phases": [ordered[i - 1], ordered[i]],
-                "confidence": min(abs(diff.get("shift_pct", 0)) / 50, 0.95),
-            })
+            rule_text = f"{cur_phase}时期相比{prev_phase}时期：{diff['interpretation']}"
+            raw_conf = min(abs(diff.get("shift_pct", 0)) / 50, 0.95)
+            rules.append(
+                {
+                    "rule": rule_text,
+                    "layer": 2,
+                    "metric": diff["metric"],
+                    "phases": [prev_phase, cur_phase],
+                    "confidence": _sample_adjusted_confidence(raw_conf, min_n),
+                    "sample_size": min_n,
+                    "low_sample": min_n < FULL_CONFIDENCE_SAMPLE_SIZE,
+                }
+            )
 
     # 对象维度：每个 period 内的对象差异
     for phase in ordered:
@@ -591,23 +692,30 @@ def generate_temporal_rules(
                 persons = list(person_metrics.keys())
                 for i in range(len(persons)):
                     for j in range(i + 1, len(persons)):
+                        min_n = min(len(by_person[persons[i]]), len(by_person[persons[j]]))
+                        if min_n < MIN_RULE_SAMPLE_SIZE:
+                            continue
                         p_diffs = compare_metrics(
                             person_metrics[persons[i]],
                             person_metrics[persons[j]],
                         )
                         for diff in p_diffs:
                             rule_text = (
-                                f"{phase}时期，对{persons[i]}与对{persons[j]}的"
-                                f"表达差异：{diff['interpretation']}"
+                                f"{phase}时期，对{persons[i]}与对{persons[j]}的表达差异：{diff['interpretation']}"
                             )
-                            rules.append({
-                                "rule": rule_text,
-                                "layer": 4,
-                                "metric": diff["metric"],
-                                "phases": [phase],
-                                "interlocutors": [persons[i], persons[j]],
-                                "confidence": min(abs(diff.get("shift_pct", 0)) / 40, 0.9),
-                            })
+                            raw_conf = min(abs(diff.get("shift_pct", 0)) / 40, 0.9)
+                            rules.append(
+                                {
+                                    "rule": rule_text,
+                                    "layer": 4,
+                                    "metric": diff["metric"],
+                                    "phases": [phase],
+                                    "interlocutors": [persons[i], persons[j]],
+                                    "confidence": _sample_adjusted_confidence(raw_conf, min_n),
+                                    "sample_size": min_n,
+                                    "low_sample": min_n < FULL_CONFIDENCE_SAMPLE_SIZE,
+                                }
+                            )
 
     # 按置信度排序
     rules.sort(key=lambda r: r.get("confidence", 0), reverse=True)
@@ -619,12 +727,10 @@ def generate_temporal_rules(
 # CLI 入口
 # ──────────────────────────────────────────────
 
+
 def main():
     parser = argparse.ArgumentParser(description="时序切片器")
-    parser.add_argument(
-        "--context-json", required=True,
-        help="context.json 路径"
-    )
+    parser.add_argument("--context-json", required=True, help="context.json 路径")
     parser.add_argument("--output", help="输出文件路径（默认 stdout）")
     args = parser.parse_args()
 
@@ -640,11 +746,19 @@ def main():
         slice_metrics[phase] = compute_slice_metrics(lines)
 
     # 生成时序规则
-    rules = generate_temporal_rules(slices, slice_metrics, timeline)
+    skipped: dict[str, str] = {}
+    rules = generate_temporal_rules(slices, slice_metrics, timeline, skipped=skipped)
+    if len(slice_metrics) < 2 and not rules:
+        skipped["整体"] = f"只有 {len(slice_metrics)} 个时期切片，无法做时期对比" + (
+            "；且该切片的多数行只是默认时期归属"
+            if slice_metrics and not temporal_rule_eligibility(slices)[next(iter(slice_metrics))]["eligible"]
+            else ""
+        )
 
     # 情感弧线检测（升级新增）
     emotion_arc = detect_emotion_arc(slice_metrics, timeline)
 
+    eligibility = temporal_rule_eligibility(slices)
     result = {
         "character": context.get("character", ""),
         "slice_count": len(slices),
@@ -652,23 +766,30 @@ def main():
             phase: {
                 "metrics": metrics,
                 "line_count": len(slices.get(phase, [])),
+                "phase_eligibility": eligibility.get(phase, {}),
             }
             for phase, metrics in slice_metrics.items()
         },
         "temporal_rules": rules,
         "rule_count": len(rules),
+        "rules_skipped": skipped,
         "emotion_arc": emotion_arc,
     }
 
     if args.output:
         atomic_write_json(args.output, result)
 
-    print(json.dumps({
-        "success": True,
-        "slice_count": result["slice_count"],
-        "rule_count": result["rule_count"],
-        "top_rules": [r["rule"] for r in rules[:5]],
-    }, ensure_ascii=False))
+    print(
+        json.dumps(
+            {
+                "success": True,
+                "slice_count": result["slice_count"],
+                "rule_count": result["rule_count"],
+                "top_rules": [r["rule"] for r in rules[:5]],
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -107,6 +107,7 @@ OPERATOR_SCHEMA = {
 # PRTS API 请求（委托给 prts_client）
 # ──────────────────────────────────────────────
 
+
 def _get_page_wikitext(title: str) -> str | None:
     """通过 prts_client 获取页面 wikitext 内容
 
@@ -122,13 +123,15 @@ def _get_page_wikitext(title: str) -> str | None:
         return wikitext
 
     # fallback: 通过 revisions API 检查页面是否存在
-    data = prts_api_get({
-        "action": "query",
-        "titles": title,
-        "prop": "revisions",
-        "rvprop": "content",
-        "rvlimit": "1",
-    })
+    data = prts_api_get(
+        {
+            "action": "query",
+            "titles": title,
+            "prop": "revisions",
+            "rvprop": "content",
+            "rvlimit": "1",
+        }
+    )
     pages = data.get("query", {}).get("pages", {})
     for _page_id, page in pages.items():
         if "missing" in page:
@@ -144,6 +147,7 @@ def _get_page_wikitext(title: str) -> str | None:
 # ──────────────────────────────────────────────
 # 文本清洗
 # ──────────────────────────────────────────────
+
 
 def _extract_template_body(wikitext: str, template_name: str) -> str | None:
     """从 wikitext 中提取指定模板的主体内容，正确处理嵌套 {{}}
@@ -208,6 +212,7 @@ def _extract_template_body(wikitext: str, template_name: str) -> str | None:
     # 未找到完整闭合，返回可能不完整的匹配
     return wikitext[body_start:pos] if depth <= 0 else None
 
+
 def clean_wikitext(raw: str) -> str:
     """移除 MediaWiki 标记，保留纯文本"""
     text = raw
@@ -252,6 +257,7 @@ def _clean_voice_line(raw: str) -> str:
 # PRTS Wiki 解析 — 元数据
 # ──────────────────────────────────────────────
 
+
 def parse_prts_operator_name(name: str) -> dict[str, str]:
     """
     从 PRTS Wiki 角色名构造 URL 和 slug
@@ -266,6 +272,7 @@ def parse_prts_operator_name(name: str) -> dict[str, str]:
 # ──────────────────────────────────────────────
 # PRTS Wiki 解析 — 干员信息
 # ──────────────────────────────────────────────
+
 
 def _extract_charinfo(wikitext: str) -> dict[str, Any]:
     """
@@ -395,11 +402,13 @@ def _extract_archives(wikitext: str) -> list[dict[str, Any]]:
             re.DOTALL,
         )
         if archive_section:
-            archives.append({
-                "index": 0,
-                "title": "干员档案",
-                "text": clean_wikitext(archive_section.group(1))[:500],
-            })
+            archives.append(
+                {
+                    "index": 0,
+                    "title": "干员档案",
+                    "text": clean_wikitext(archive_section.group(1))[:500],
+                }
+            )
         return archives
 
     # 提取所有档案条目
@@ -444,7 +453,11 @@ def _extract_voice_lines(wikitext: str) -> list[dict[str, str]]:
     """
     lines = []
 
-    for m in re.finditer(r"\|标题(\d+)\s*=\s*([^\n|]+)\s*\n\s*\|台词\1\s*=\s*(.*?)(?=\n\s*\|标题\d+=|\n\s*\|语音\d+=|$)", wikitext, re.DOTALL):  # noqa: E501  (中文消息折行破坏可读性)
+    for m in re.finditer(
+        r"\|标题(\d+)\s*=\s*([^\n|]+)\s*\n\s*\|台词\1\s*=\s*(.*?)(?=\n\s*\|标题\d+=|\n\s*\|语音\d+=|$)",
+        wikitext,
+        re.DOTALL,
+    ):  # noqa: E501  (中文消息折行破坏可读性)
         label = m.group(2).strip()
         raw_text = m.group(3).strip()
         text = _clean_voice_line(raw_text)
@@ -521,6 +534,7 @@ def _extract_attribute_fields(wikitext: str) -> dict[str, Any]:
 # ──────────────────────────────────────────────
 # PRTS Wiki 解析 — 主入口
 # ──────────────────────────────────────────────
+
 
 def fetch_and_parse_prts(name: str, lang: str = "zh") -> OperatorData:
     """
@@ -657,6 +671,7 @@ def _fetch_voice_subpage(name: str) -> list[dict[str, str]]:
 # 旧接口兼容：从 wikitext 提取（供 --source local 使用）
 # ──────────────────────────────────────────────
 
+
 def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, Any]:
     """从 PRTS Wiki 的 wikitext 中提取角色信息
 
@@ -691,9 +706,7 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
 
     # 检测 wikitext 是否为空或过短
     if not wikitext or len(wikitext.strip()) < 20:
-        report["warnings"].append(
-            f"wikitext 过短或为空（{len(wikitext)} 字符），可能无法提取有效数据"
-        )
+        report["warnings"].append(f"wikitext 过短或为空（{len(wikitext)} 字符），可能无法提取有效数据")
         data["_parse_report"] = report
         # 拷贝一份，避免后续 report["missing_fields"].append(...) 污染 expected_fields
         report["missing_fields"] = list(expected_fields)
@@ -702,9 +715,7 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
     # 检测是否包含标准信息框
     has_infobox = bool(re.search(r"\{\{[^{}]*干员[^{}]*\}\}", wikitext))
     if not has_infobox:
-        report["warnings"].append(
-            "未检测到标准干员信息框（{{干员|...}}），页面格式可能非标准"
-        )
+        report["warnings"].append("未检测到标准干员信息框（{{干员|...}}），页面格式可能非标准")
 
     # 提取种族
     race_match = re.search(r"\|\s*种族\s*=\s*([^\n|]+)", wikitext)
@@ -747,9 +758,7 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
         data["archives"] = archives
         report["parsed_fields"].append("archives")
         if len(archives) < 2:
-            report["warnings"].append(
-                f"仅提取到 {len(archives)} 条档案，可能不完整（通常 4+ 条）"
-            )
+            report["warnings"].append(f"仅提取到 {len(archives)} 条档案，可能不完整（通常 4+ 条）")
     else:
         report["missing_fields"].append("archives")
         report["warnings"].append("未能提取任何档案内容，Wikitext 格式可能不匹配")
@@ -760,9 +769,7 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
         data["voice_lines"] = voice_lines
         report["parsed_fields"].append("voice_lines")
         if len(voice_lines) < 5:
-            report["warnings"].append(
-                f"仅提取到 {len(voice_lines)} 条语音，可能不完整"
-            )
+            report["warnings"].append(f"仅提取到 {len(voice_lines)} 条语音，可能不完整")
     else:
         report["missing_fields"].append("voice_lines")
         report["warnings"].append("未能提取任何语音内容，Wikitext 格式可能不匹配")
@@ -775,6 +782,7 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
 # ──────────────────────────────────────────────
 # 本地文件解析
 # ──────────────────────────────────────────────
+
 
 def parse_local_file(filepath: str) -> dict[str, Any]:
     """
@@ -810,6 +818,13 @@ def parse_local_file(filepath: str) -> dict[str, Any]:
             body = lines[1].strip() if len(lines) > 1 else ""
             data[f"section_{title}"] = body
 
+    # 补齐下游（context_annotator / shared_utils.validate_context）要求的字段
+    name_zh = data.get("name_zh") or data.get("name") or data.get("角色名") or path.stem
+    data["name_zh"] = str(name_zh).strip()
+    if not data.get("slug"):
+        data["slug"] = to_slug(data["name_zh"])
+    data.setdefault("source_url", "")
+
     return data
 
 
@@ -842,6 +857,7 @@ def to_slug(name: str) -> str:
     # 尝试使用 pypinyin（如已安装）
     try:
         from pypinyin import lazy_pinyin
+
         parts = lazy_pinyin(name)
         slug = "-".join(p.lower() for p in parts if p)
         return re.sub(r"[^a-z0-9-]", "", slug)
@@ -875,7 +891,8 @@ def to_slug(name: str) -> str:
             "角色名 '%s' 无法自动转为 URL-safe slug，"
             "已使用 fallback '%s'，"
             "建议显式指定 --slug（或 pip install pypinyin）",
-            name, safe_slug,
+            name,
+            safe_slug,
         )
         return safe_slug
     return slug
@@ -884,6 +901,7 @@ def to_slug(name: str) -> str:
 # ──────────────────────────────────────────────
 # CLI 入口
 # ──────────────────────────────────────────────
+
 
 def main() -> None:
     cli.require_assets()

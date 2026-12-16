@@ -73,7 +73,7 @@ def _is_retryable_error(exc: Exception) -> bool:
 def prts_api_get(params: dict, timeout: int = PRTS_REQUEST_TIMEOUT) -> dict:
     """调用 PRTS MediaWiki API（含速率限制、重试和统一错误处理）
 
-    对超时和 5xx 错误自动指数退避重试（最多 3 次）。
+    对超时和 5xx 错误自动指数退避重试（最多 _MAX_RETRIES 次，默认 5 次）。
 
     Args:
         params: API 参数 dict（format=json 会自动添加）
@@ -97,9 +97,8 @@ def prts_api_get(params: dict, timeout: int = PRTS_REQUEST_TIMEOUT) -> dict:
         except Exception as e:
             last_error = e
             if attempt < _MAX_RETRIES - 1 and _is_retryable_error(e):
-                delay = _RETRY_BASE_DELAY * (2 ** attempt)
-                logger.info("PRTS API 请求失败 (尝试 %d/%d): %s，%0.1f 秒后重试",
-                            attempt + 1, _MAX_RETRIES, e, delay)
+                delay = _RETRY_BASE_DELAY * (2**attempt)
+                logger.info("PRTS API 请求失败 (尝试 %d/%d): %s，%0.1f 秒后重试", attempt + 1, _MAX_RETRIES, e, delay)
                 time.sleep(delay)
                 continue
             # 不可重试或已达最大次数
@@ -119,12 +118,14 @@ def fetch_page_wikitext(page_title: str, follow_redirects: bool = True) -> str:
     Returns:
         wikitext 字符串，失败时返回空字符串
     """
-    data = prts_api_get({
-        "action": "parse",
-        "page": page_title,
-        "prop": "wikitext",
-        "redirects": "true" if follow_redirects else "",
-    })
+    data = prts_api_get(
+        {
+            "action": "parse",
+            "page": page_title,
+            "prop": "wikitext",
+            "redirects": "true" if follow_redirects else "",
+        }
+    )
     wikitext: str = data.get("parse", {}).get("wikitext", {}).get("*", "")
     return wikitext
 
@@ -138,12 +139,14 @@ def fetch_page_categories(page_title: str) -> list[str]:
     Returns:
         分类标签列表（已去掉 "分类:" 前缀）
     """
-    data = prts_api_get({
-        "action": "query",
-        "titles": page_title,
-        "prop": "categories",
-        "cllimit": "50",
-    })
+    data = prts_api_get(
+        {
+            "action": "query",
+            "titles": page_title,
+            "prop": "categories",
+            "cllimit": "50",
+        }
+    )
     categories: list[str] = []
     for page in data.get("query", {}).get("pages", {}).values():
         for cat in page.get("categories", []):
@@ -163,13 +166,15 @@ def fetch_page_revisions(page_title: str) -> str:
     Returns:
         wikitext 字符串，失败时返回空字符串
     """
-    data = prts_api_get({
-        "action": "query",
-        "titles": page_title,
-        "prop": "revisions",
-        "rvprop": "content",
-        "rvlimit": "1",
-    })
+    data = prts_api_get(
+        {
+            "action": "query",
+            "titles": page_title,
+            "prop": "revisions",
+            "rvprop": "content",
+            "rvlimit": "1",
+        }
+    )
     pages = data.get("query", {}).get("pages", {})
     if not pages:
         return ""
@@ -235,9 +240,8 @@ def rate_limited_urlopen(req: urllib.request.Request, timeout: int = PRTS_REQUES
         except Exception as e:
             last_error = e
             if attempt < _MAX_RETRIES - 1 and _is_retryable_error(e):
-                delay = _RETRY_BASE_DELAY * (2 ** attempt)
-                logger.info("urlopen 失败 (尝试 %d/%d): %s，%0.1f 秒后重试",
-                            attempt + 1, _MAX_RETRIES, e, delay)
+                delay = _RETRY_BASE_DELAY * (2**attempt)
+                logger.info("urlopen 失败 (尝试 %d/%d): %s，%0.1f 秒后重试", attempt + 1, _MAX_RETRIES, e, delay)
                 time.sleep(delay)
                 continue
             break

@@ -45,8 +45,26 @@ LAYER_WEIGHTS: dict[str, float] = {
 }
 
 
+def _layer_has_testable_rules(layer_result: dict) -> bool:
+    """该层是否存在可自动验证的规则。
+
+    新结构结果带 ``testable_rules`` / ``testable_checks`` / ``testable_taboos``；
+    旧调用方（或合成字典）没有这些键时视为可测，保持向后兼容。
+
+    没有任何可测规则的层若按 100 分计入，会把总分系统性抬高（例如 W 样例中
+    Layer 1/3/4/5 均无可测证据，却贡献了 45% 的权重 → 80.1 分 B 级）。
+    """
+    for key in ("testable_rules", "testable_checks", "testable_taboos"):
+        if key in layer_result:
+            return int(layer_result.get(key) or 0) > 0
+    return True
+
+
 def _weighted_overall_score(layer_results: dict[str, dict]) -> float:
-    """按 :data:`LAYER_WEIGHTS` 对六层评分加权求和。
+    """按 :data:`LAYER_WEIGHTS` 对六层评分加权求和（仅计有可测规则的层）。
+
+    无可测规则的层不计分，权重在剩余层之间按比例归一化；如果六层全部
+    没有可测规则，返回 ``0.0``（调用方结合 ``scored_layers`` 标记为未评分）。
 
     Args:
         layer_results: ``{"layer0": {"score": ...}, ...}`` 形式的各层结果。
@@ -60,14 +78,35 @@ def _weighted_overall_score(layer_results: dict[str, dict]) -> float:
         逐项累加与旧表达式**逐位相同**。
     """
     total = 0.0
+    weight_sum = 0.0
     for layer, weight in LAYER_WEIGHTS.items():
-        total += layer_results[layer]["score"] * weight
-    return total
+        layer_result = layer_results.get(layer)
+        if not isinstance(layer_result, dict):
+            continue
+        score = layer_result.get("score")
+        if score is None or not _layer_has_testable_rules(layer_result):
+            continue
+        total += float(score) * weight
+        weight_sum += weight
+    if weight_sum <= 0:
+        return 0.0
+    return total / weight_sum
+
+
+def _scored_layers(layer_results: dict[str, dict]) -> list[str]:
+    """返回实际参与总分的层列表（有可测规则且 score 非空）。"""
+    scored: list[str] = []
+    for layer in LAYER_WEIGHTS:
+        result = layer_results.get(layer)
+        if isinstance(result, dict) and result.get("score") is not None and _layer_has_testable_rules(result):
+            scored.append(layer)
+    return scored
 
 
 # ──────────────────────────────────────────────
 # Persona 解析
 # ──────────────────────────────────────────────
+
 
 def parse_persona(filepath: str) -> dict:
     """
@@ -134,9 +173,7 @@ def parse_persona(filepath: str) -> dict:
         # 提取高频词
         freq_match = re.search(r"高频词[：:](.*?)(?:\n|$)", style_text)
         if freq_match:
-            result["layer2_style"]["frequent_words"] = [
-                w.strip() for w in freq_match.group(1).split("、") if w.strip()
-            ]
+            result["layer2_style"]["frequent_words"] = [w.strip() for w in freq_match.group(1).split("、") if w.strip()]
         # 提取自称
         self_ref_match = re.search(r"自称[：:](.*?)(?:\n|$)", style_text)
         if self_ref_match:
@@ -202,6 +239,7 @@ def parse_persona(filepath: str) -> dict:
 # 对话加载
 # ──────────────────────────────────────────────
 
+
 def load_dialogues(filepath: str, fmt: str = "plain") -> list[str]:
     """加载对话文本列表"""
     path = Path(filepath)
@@ -245,6 +283,7 @@ def load_dialogues(filepath: str, fmt: str = "plain") -> list[str]:
 # 对话/叙述区分
 # ──────────────────────────────────────────────
 
+
 def _is_likely_dialogue(text: str) -> bool:
     """
     判断文本是否更可能是角色直接说出的台词而非叙述性文本
@@ -256,7 +295,7 @@ def _is_likely_dialogue(text: str) -> bool:
     - 纯叙述（第三人称、时间线、描述性语言）→ 否
     """
     # 有引号包裹的内容
-    if re.search(r'[「\u201c\u2018].*[」\u201d\u2019]', text):
+    if re.search(r"[「\u201c\u2018].*[」\u201d\u2019]", text):
         return True
 
     # 有明显的口语化标记
@@ -292,6 +331,7 @@ def _filter_dialogue_lines(lines: list[str]) -> list[str]:
 # 验证逻辑
 # ──────────────────────────────────────────────
 
+
 def _validate_negation_rules(dialogues: list[str], rules: list[str], layer_name: str) -> dict:
     """
     通用否定规则验证引擎（供 Layer 0/1/3/4 复用）
@@ -314,18 +354,22 @@ def _validate_negation_rules(dialogues: list[str], rules: list[str], layer_name:
             for pattern, description in negation_patterns:
                 if re.search(pattern, dialogue):
                     rule_violated = True
-                    violation_examples.append({
-                        "dialogue_index": i + 1,
-                        "dialogue": dialogue[:100],
-                        "violation": description,
-                    })
+                    violation_examples.append(
+                        {
+                            "dialogue_index": i + 1,
+                            "dialogue": dialogue[:100],
+                            "violation": description,
+                        }
+                    )
 
         if rule_violated:
-            violations.append({
-                "rule": rule[:100],
-                "violation_count": len(violation_examples),
-                "examples": violation_examples[:3],
-            })
+            violations.append(
+                {
+                    "rule": rule[:100],
+                    "violation_count": len(violation_examples),
+                    "examples": violation_examples[:3],
+                }
+            )
         else:
             passes.append(rule[:100])
 
@@ -334,7 +378,8 @@ def _validate_negation_rules(dialogues: list[str], rules: list[str], layer_name:
     testable = total - untestable_count
     testable_passes = [p for p in passes if "不可自动检测" not in p]
     pass_count = len(testable_passes)
-    score = round(pass_count / testable * 100, 1) if testable > 0 else 100
+    # 没有可测规则时不伪造 100 分；仅在 None 时不计入总分
+    score = round(pass_count / testable * 100, 1) if testable > 0 else None
 
     return {
         "score": score,
@@ -377,7 +422,7 @@ def _extract_negation_patterns(rule: str) -> list[tuple[str, str]]:
         patterns.append((r"命令|给我|必须|立刻|马上", "使用了命令式语气"))
 
     # "不说'xxx'" / "从不说'xxx'" / "不用'xxx'"
-    say_negation = re.findall(r'不(?:会|用|说|能)?[「\u201c\u2018]([^」\u201d\u2019]{2,20})[」\u201d\u2019]', rule)
+    say_negation = re.findall(r"不(?:会|用|说|能)?[「\u201c\u2018]([^」\u201d\u2019]{2,20})[」\u201d\u2019]", rule)
     for phrase in say_negation:
         patterns.append((re.escape(phrase), f"使用了'{phrase}'"))
 
@@ -393,7 +438,7 @@ def _extract_negation_patterns(rule: str) -> list[tuple[str, str]]:
     # 避免匹配过宽：只从引号内容中提取，不匹配自由文本
     # 同时去重：跳过已被前面 "不说/不用/不会" 捕获的短语
     already_matched = {p for p, _ in patterns}
-    never_say = re.findall(r'从不(?:会|用|说|能)?[「\u201c\u2018]([^」\u201d\u2019]{2,20})[」\u201d\u2019]', rule)
+    never_say = re.findall(r"从不(?:会|用|说|能)?[「\u201c\u2018]([^」\u201d\u2019]{2,20})[」\u201d\u2019]", rule)
     for phrase in never_say:
         escaped = re.escape(phrase)
         if escaped not in already_matched:
@@ -405,10 +450,7 @@ def _extract_negation_patterns(rule: str) -> list[tuple[str, str]]:
     # 策略：提取否定词后的核心动作短语（2-10字），检测对话中是否出现该动作
     negation_prefixes = r"不(?:会|用|说|能|应|得|宜)?|禁止|不得|不应|不会|没有|从不|无需|勿|别|莫"
     # 匹配 "否定词 + 动词 + 宾语" 结构，提取后续 2-10 个中文字符作为核心动作
-    generic_negations = re.findall(
-        rf"(?:{negation_prefixes})([^，。；！？\n\r]{{2,10}})",
-        rule
-    )
+    generic_negations = re.findall(rf"(?:{negation_prefixes})([^，。；！？\n\r]{{2,10}})", rule)
     already_matched = {p for p, _ in patterns}
     for action in generic_negations:
         action = action.strip()
@@ -428,14 +470,14 @@ def _extract_negation_patterns(rule: str) -> list[tuple[str, str]]:
     # 我们检测 'xxx'（反例）是否出现在对话中
     # 去重：跳过已被前面模式捕获的短语
     already_matched = {p for p, _ in patterns}
-    quoted_phrases = re.findall(r'[「\u201c\u2018]([^」\u201d\u2019]+)[」\u201d\u2019]', rule)
+    quoted_phrases = re.findall(r"[「\u201c\u2018]([^」\u201d\u2019]+)[」\u201d\u2019]", rule)
     # 检查引号内容是否在"不"后面 → 是反例
     for phrase in quoted_phrases:
         # 如果引号内容在"不"后面，说明这是反例，应该检测
         if re.search(rf"不[^」\u201d\u2019]*{re.escape(phrase)}", rule) and len(phrase) >= 2:
-                escaped = re.escape(phrase)
-                if escaped not in already_matched:
-                    patterns.append((escaped, f"使用了反例表达'{phrase}'"))
+            escaped = re.escape(phrase)
+            if escaped not in already_matched:
+                patterns.append((escaped, f"使用了反例表达'{phrase}'"))
 
     return patterns
 
@@ -467,24 +509,28 @@ def validate_layer2_style(dialogues: list[str], style: dict) -> dict:
                 clean_phrase = clean_phrase.removeprefix(q).removesuffix(q)
             count = sum(1 for d in dialogues if clean_phrase in d)
             freq = round(count / len(dialogues) * 100, 1) if dialogues else 0
-            checks.append({
-                "type": "catchphrase",
-                "item": clean_phrase,
-                "occurrence_count": count,
-                "frequency_pct": freq,
-                "status": "consistent" if freq > 5 or count > 0 else "absent",
-            })
+            checks.append(
+                {
+                    "type": "catchphrase",
+                    "item": clean_phrase,
+                    "occurrence_count": count,
+                    "frequency_pct": freq,
+                    "status": "consistent" if freq > 5 or count > 0 else "absent",
+                }
+            )
 
     # 高频词检测
     freq_words = style.get("frequent_words", [])
     for word in freq_words:
         count = sum(d.count(word) for d in dialogues)
-        checks.append({
-            "type": "frequent_word",
-            "item": word,
-            "occurrence_count": count,
-            "status": "frequent" if count >= 3 else "rare",
-        })
+        checks.append(
+            {
+                "type": "frequent_word",
+                "item": word,
+                "occurrence_count": count,
+                "status": "frequent" if count >= 3 else "rare",
+            }
+        )
 
     # 自称模式检测
     self_ref = style.get("self_reference", "")
@@ -492,14 +538,16 @@ def validate_layer2_style(dialogues: list[str], style: dict) -> dict:
         # 检查"我"的使用频率
         wo_count = sum(d.count("我") for d in dialogues)
         avg_per_line = round(wo_count / len(dialogues), 2) if dialogues else 0
-        checks.append({
-            "type": "self_reference",
-            "item": "我",
-            "occurrence_count": wo_count,
-            "avg_per_line": avg_per_line,
-            "expected": "low",
-            "status": "consistent" if avg_per_line < 1.0 else "inconsistent",
-        })
+        checks.append(
+            {
+                "type": "self_reference",
+                "item": "我",
+                "occurrence_count": wo_count,
+                "avg_per_line": avg_per_line,
+                "expected": "low",
+                "status": "consistent" if avg_per_line < 1.0 else "inconsistent",
+            }
+        )
 
     consistent = sum(1 for c in checks if c["status"] in ["consistent", "frequent"])
     total = len(checks) if checks else 1
@@ -508,6 +556,7 @@ def validate_layer2_style(dialogues: list[str], style: dict) -> dict:
     return {
         "score": score,
         "checks": checks,
+        "testable_checks": len(checks),
     }
 
 
@@ -522,25 +571,32 @@ def validate_layer5_taboos(dialogues: list[str], taboos: list[str]) -> dict:
     dialogue_lines = _filter_dialogue_lines(dialogues)
 
     hits = []
+    testable_taboos = 0
 
     for taboo in taboos:
         # 提取禁忌中的核心词
         keywords = _extract_taboo_keywords(taboo)
+        if not keywords:
+            continue  # 没有可检测关键词的禁忌不计入可测规则
+        testable_taboos += 1
 
         for _i, dialogue in enumerate(dialogue_lines):
             for kw in keywords:
                 if kw in dialogue:
-                    hits.append({
-                        "taboo": taboo[:80],
-                        "keyword": kw,
-                        "dialogue": dialogue[:100],
-                    })
+                    hits.append(
+                        {
+                            "taboo": taboo[:80],
+                            "keyword": kw,
+                            "dialogue": dialogue[:100],
+                        }
+                    )
 
-    score = 100 if not hits else max(0, 100 - len(hits) * 10)
+    score = None if testable_taboos == 0 else (100 if not hits else max(0, 100 - len(hits) * 10))
 
     return {
         "score": score,
         "taboo_count": len(taboos),
+        "testable_taboos": testable_taboos,
         "total_lines": len(dialogues),
         "dialogue_lines_checked": len(dialogue_lines),
         "narrative_lines_skipped": len(dialogues) - len(dialogue_lines),
@@ -640,22 +696,27 @@ def validate_style_consistency(dialogues: list[str], fingerprint: dict) -> dict:
         actual_lengths = [len(d) for d in dialogues if d]
         if actual_lengths:
             import statistics
+
             actual_median = statistics.median(actual_lengths)
             deviation = abs(actual_median - median_len) / max(median_len, 1)
 
-            checks.append({
-                "type": "sentence_length",
-                "expected_median": median_len,
-                "actual_median": round(actual_median, 1),
-                "deviation_pct": round(deviation * 100, 1),
-                "status": "consistent" if deviation < 0.3 else "inconsistent",
-            })
+            checks.append(
+                {
+                    "type": "sentence_length",
+                    "expected_median": median_len,
+                    "actual_median": round(actual_median, 1),
+                    "deviation_pct": round(deviation * 100, 1),
+                    "status": "consistent" if deviation < 0.3 else "inconsistent",
+                }
+            )
 
             if deviation >= 0.3:
-                issues.append({
-                    "type": "style_mismatch",
-                    "detail": f"句式长度中位数偏差 {round(deviation * 100, 1)}%（预期 {median_len}，实际 {round(actual_median, 1)}）",  # noqa: E501  (中文消息折行破坏可读性)
-                })
+                issues.append(
+                    {
+                        "type": "style_mismatch",
+                        "detail": f"句式长度中位数偏差 {round(deviation * 100, 1)}%（预期 {median_len}，实际 {round(actual_median, 1)}）",  # noqa: E501  (中文消息折行破坏可读性)
+                    }
+                )
 
     # 2. 停顿习惯一致性
     pause_markers = dims["pause_markers"]
@@ -666,18 +727,22 @@ def validate_style_consistency(dialogues: list[str], fingerprint: dict) -> dict:
         ellipsis_count = sum(1 for d in dialogues if "……" in d or "..." in d)
         actual_ellipsis_pct = round(ellipsis_count / len(dialogues) * 100, 1) if dialogues else 0
 
-        checks.append({
-            "type": "ellipsis_frequency",
-            "expected_pct": ellipsis_pct,
-            "actual_pct": actual_ellipsis_pct,
-            "status": "consistent" if abs(actual_ellipsis_pct - ellipsis_pct) < 15 else "inconsistent",
-        })
+        checks.append(
+            {
+                "type": "ellipsis_frequency",
+                "expected_pct": ellipsis_pct,
+                "actual_pct": actual_ellipsis_pct,
+                "status": "consistent" if abs(actual_ellipsis_pct - ellipsis_pct) < 15 else "inconsistent",
+            }
+        )
 
         if abs(actual_ellipsis_pct - ellipsis_pct) >= 15:
-            issues.append({
-                "type": "style_mismatch",
-                "detail": f"省略号频率偏差较大（预期 {ellipsis_pct}%，实际 {actual_ellipsis_pct}%）",
-            })
+            issues.append(
+                {
+                    "type": "style_mismatch",
+                    "detail": f"省略号频率偏差较大（预期 {ellipsis_pct}%，实际 {actual_ellipsis_pct}%）",
+                }
+            )
 
     # 3. 情感分布一致性
     emotion = dims["emotion"]
@@ -693,12 +758,14 @@ def validate_style_consistency(dialogues: list[str], fingerprint: dict) -> dict:
         elif not isinstance(spectrum, list):
             spectrum = []
 
-        checks.append({
-            "type": "emotion_dominant",
-            "expected": dominant,
-            "spectrum": spectrum[:5],
-            "status": "info",
-        })
+        checks.append(
+            {
+                "type": "emotion_dominant",
+                "expected": dominant,
+                "spectrum": spectrum[:5],
+                "status": "info",
+            }
+        )
 
     # 4. 修辞偏好一致性
     rhetoric = dims["rhetoric"]
@@ -710,12 +777,14 @@ def validate_style_consistency(dialogues: list[str], fingerprint: dict) -> dict:
         question_count = sum(1 for d in dialogues if "？" in d or "?" in d)
         actual_q_pct = round(question_count / len(dialogues) * 100, 1) if dialogues else 0
 
-        checks.append({
-            "type": "rhetorical_question",
-            "expected_pct": rhetorical_q_pct,
-            "actual_pct": actual_q_pct,
-            "status": "consistent" if abs(actual_q_pct - rhetorical_q_pct) < 20 else "inconsistent",
-        })
+        checks.append(
+            {
+                "type": "rhetorical_question",
+                "expected_pct": rhetorical_q_pct,
+                "actual_pct": actual_q_pct,
+                "status": "consistent" if abs(actual_q_pct - rhetorical_q_pct) < 20 else "inconsistent",
+            }
+        )
 
     # 计算综合评分
     consistent_count = sum(1 for c in checks if c.get("status") == "consistent")
@@ -752,42 +821,54 @@ def validate_behavior_consistency(dialogues: list[str], persona: dict) -> dict:
     layer0_rules = persona.get("layer0_rules", [])
     if layer0_rules:
         layer0_result = validate_layer0(dialogues, layer0_rules)
-        checks.append({
-            "type": "layer0_compliance",
-            "score": layer0_result.get("score", 100),
-            "violations": layer0_result.get("violated", 0),
-            "status": "consistent" if layer0_result.get("score", 0) >= 80 else "inconsistent",
-        })
+        layer0_score = layer0_result.get("score")
+        if layer0_score is not None:
+            checks.append(
+                {
+                    "type": "layer0_compliance",
+                    "score": layer0_score,
+                    "violations": layer0_result.get("violated", 0),
+                    "status": "consistent" if layer0_score >= 80 else "inconsistent",
+                }
+            )
 
-        if layer0_result.get("score", 0) < 80:
-            issues.append({
-                "type": "behavior_violation",
-                "detail": f"Layer 0 核心规则遵守率仅 {layer0_result.get('score', 0)}%",
-                "violations": layer0_result.get("violations", [])[:3],
-            })
+            if layer0_score < 80:
+                issues.append(
+                    {
+                        "type": "behavior_violation",
+                        "detail": f"Layer 0 核心规则遵守率仅 {layer0_score}%",
+                        "violations": layer0_result.get("violations", [])[:3],
+                    }
+                )
 
     # 2. Layer 5 禁忌遵守情况
     layer5_taboos = persona.get("layer5_taboos", [])
     if layer5_taboos:
         layer5_result = validate_layer5_taboos(dialogues, layer5_taboos)
-        checks.append({
-            "type": "layer5_compliance",
-            "score": layer5_result.get("score", 100),
-            "violations": layer5_result.get("violation_count", 0),
-            "status": "consistent" if layer5_result.get("score", 0) >= 90 else "inconsistent",
-        })
+        layer5_score = layer5_result.get("score")
+        if layer5_score is not None:
+            checks.append(
+                {
+                    "type": "layer5_compliance",
+                    "score": layer5_score,
+                    "violations": layer5_result.get("violation_count", 0),
+                    "status": "consistent" if layer5_score >= 90 else "inconsistent",
+                }
+            )
 
         if layer5_result.get("violation_count", 0) > 0:
-            issues.append({
-                "type": "taboo_violation",
-                "detail": f"发现 {layer5_result.get('violation_count', 0)} 处禁忌违反",
-                "violations": layer5_result.get("violations", [])[:3],
-            })
+            issues.append(
+                {
+                    "type": "taboo_violation",
+                    "detail": f"发现 {layer5_result.get('violation_count', 0)} 处禁忌违反",
+                    "violations": layer5_result.get("violations", [])[:3],
+                }
+            )
 
-    # 计算综合评分
+    # 计算综合评分：没有可测规则时不伪造 100 分
     consistent_count = sum(1 for c in checks if c.get("status") == "consistent")
     total_checks = len(checks)
-    score = round(consistent_count / total_checks * 100, 1) if total_checks > 0 else 100
+    score = round(consistent_count / total_checks * 100, 1) if total_checks > 0 else None
 
     return {
         "score": score,
@@ -836,16 +917,20 @@ def validate_relationship_tone(dialogues: list[str], persona: dict, relationship
         strength = rel.get("strength", 0)
 
         if target and rel_type:
-            tone_by_relation.setdefault(rel_type, []).append({
-                "target": target,
-                "strength": strength,
-            })
+            tone_by_relation.setdefault(rel_type, []).append(
+                {
+                    "target": target,
+                    "strength": strength,
+                }
+            )
 
-    checks.append({
-        "type": "relationship_coverage",
-        "relation_types": list(tone_by_relation.keys()),
-        "status": "info",
-    })
+    checks.append(
+        {
+            "type": "relationship_coverage",
+            "relation_types": list(tone_by_relation.keys()),
+            "status": "info",
+        }
+    )
 
     # 检查 Layer 4 规则是否被覆盖
     covered_types = set(tone_by_relation.keys())
@@ -853,10 +938,12 @@ def validate_relationship_tone(dialogues: list[str], persona: dict, relationship
         # 提取规则中提到的关系类型
         for rel_type in ["博士", "战友", "敌人", "亲人", "下属", "上级"]:
             if rel_type in rule and rel_type not in covered_types:
-                issues.append({
-                    "type": "uncovered_relation",
-                    "detail": f"Layer 4 规则提及「{rel_type}」但关系图谱中无此类型数据",
-                })
+                issues.append(
+                    {
+                        "type": "uncovered_relation",
+                        "detail": f"Layer 4 规则提及「{rel_type}」但关系图谱中无此类型数据",
+                    }
+                )
 
     score = 100 - len(issues) * 10
     score = max(0, score)
@@ -873,7 +960,7 @@ def _extract_taboo_keywords(taboo: str) -> list[str]:
     keywords = []
 
     # 检测引号中的词（优先级最高，最精确）
-    quoted = re.findall(r'[「\u201c\u2018]([^」\u201d\u2019]+)[」\u201d\u2019]', taboo)
+    quoted = re.findall(r"[「\u201c\u2018]([^」\u201d\u2019]+)[」\u201d\u2019]", taboo)
     for q in quoted:
         if len(q) >= 2:  # 只用 2 字以上关键词，避免单字误报
             keywords.append(q)
@@ -914,6 +1001,7 @@ def validate_layer4_relations(dialogues: list[str], rules: list[str]) -> dict:
 # 主验证流程
 # ──────────────────────────────────────────────
 
+
 def validate(persona_path: str, dialogues_path: str, fmt: str = "plain") -> dict:
     """执行完整的 Persona 一致性验证"""
     persona = parse_persona(persona_path)
@@ -931,14 +1019,17 @@ def validate(persona_path: str, dialogues_path: str, fmt: str = "plain") -> dict
     layer5_result = validate_layer5_taboos(dialogues, persona["layer5_taboos"])
 
     # 综合评分（Layer 0 权重最高，新增 Layer 1/3/4 参与计算；权重见 LAYER_WEIGHTS）
-    overall_score = _weighted_overall_score({
+    layers = {
         "layer0": layer0_result,
         "layer1": layer1_result,
         "layer2": layer2_result,
         "layer3": layer3_result,
         "layer4": layer4_result,
         "layer5": layer5_result,
-    })
+    }
+    overall_score = _weighted_overall_score(layers)
+    scored_layers = _scored_layers(layers)
+    grade = _score_to_grade(overall_score) if scored_layers else "未评分 — 没有可自动验证的规则"
 
     return {
         "overall_score": round(overall_score, 1),
@@ -950,7 +1041,8 @@ def validate(persona_path: str, dialogues_path: str, fmt: str = "plain") -> dict
         "layer4_relations": layer4_result,
         "layer5_boundaries": layer5_result,
         "corrections_count": len(persona["corrections"]),
-        "grade": _score_to_grade(overall_score),
+        "scored_layers": scored_layers,
+        "grade": grade,
     }
 
 
@@ -969,6 +1061,7 @@ def _score_to_grade(score: float) -> str:
 # 语境化验证（升级新增）
 # ──────────────────────────────────────────────
 
+
 def validate_with_context(persona_path: str, context_path: str) -> dict:
     """
     基于 context.json 的多切片验证
@@ -983,10 +1076,7 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
     lines = context.get("annotated_lines", [])
 
     # 全局对话
-    all_dialogues = [
-        line.get("text", "") for line in lines
-        if line.get("source") != "archive" and line.get("text")
-    ]
+    all_dialogues = [line.get("text", "") for line in lines if line.get("source") != "archive" and line.get("text")]
 
     if not all_dialogues:
         return {"error": "context.json 中无可用对话数据", "score": 0}
@@ -1070,8 +1160,7 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
 
     # 生成 Persona 修改建议
     recommendations = _generate_recommendations(
-        global_result, phase_results, interlocutor_results,
-        situation_results, source_results, slice_inconsistencies
+        global_result, phase_results, interlocutor_results, situation_results, source_results, slice_inconsistencies
     )
 
     # 构建切片质量概览
@@ -1108,14 +1197,16 @@ def _validate_against_dialogues(persona: dict, dialogues: list[str]) -> dict:
     layer4_result = validate_layer4_relations(dialogues, persona["layer4_relations"])
     layer5_result = validate_layer5_taboos(dialogues, persona["layer5_taboos"])
 
-    overall_score = _weighted_overall_score({
+    layers = {
         "layer0": layer0_result,
         "layer1": layer1_result,
         "layer2": layer2_result,
         "layer3": layer3_result,
         "layer4": layer4_result,
         "layer5": layer5_result,
-    })
+    }
+    overall_score = _weighted_overall_score(layers)
+    scored_layers = _scored_layers(layers)
 
     return {
         "overall_score": round(overall_score, 1),
@@ -1126,7 +1217,8 @@ def _validate_against_dialogues(persona: dict, dialogues: list[str]) -> dict:
         "layer4_relations": layer4_result,
         "layer5_boundaries": layer5_result,
         "dialogue_count": len(dialogues),
-        "grade": _score_to_grade(overall_score),
+        "scored_layers": scored_layers,
+        "grade": (_score_to_grade(overall_score) if scored_layers else "未评分 — 没有可自动验证的规则"),
     }
 
 
@@ -1163,69 +1255,69 @@ def _detect_slice_inconsistencies(
         phases_without = [p for p in all_phases if p not in phases_with_violation]
 
         if phases_without and len(phases_with_violation) < len(all_phases):
-            inconsistencies.append({
-                "type": "phase_specific_violation",
-                "dimension": "phase",
-                "rule": rule_key,
-                "description": f"规则在{', '.join(phases_with_violation)}时期被违反，但在{', '.join(phases_without)}时期未违反——可能是时期特有的行为，Persona 需要添加条件",  # noqa: E501  (中文消息折行破坏可读性)
-                "violated_phases": phases_with_violation,
-                "clean_phases": phases_without,
-            })
+            inconsistencies.append(
+                {
+                    "type": "phase_specific_violation",
+                    "dimension": "phase",
+                    "rule": rule_key,
+                    "description": f"规则在{', '.join(phases_with_violation)}时期被违反，但在{', '.join(phases_without)}时期未违反——可能是时期特有的行为，Persona 需要添加条件",  # noqa: E501  (中文消息折行破坏可读性)
+                    "violated_phases": phases_with_violation,
+                    "clean_phases": phases_without,
+                }
+            )
 
     # ── Interlocutor 维度 ──
     if len(interlocutor_results) >= 2:
-        scores = {
-            person: result.get("overall_score", 0)
-            for person, result in interlocutor_results.items()
-        }
+        scores = {person: result.get("overall_score", 0) for person, result in interlocutor_results.items()}
         if scores:
             max_score = max(scores.values())
             min_score = min(scores.values())
             if max_score - min_score > 20:
-                inconsistencies.append({
-                    "type": "interlocutor_score_gap",
-                    "dimension": "interlocutor",
-                    "description": f"不同对话对象的验证分数差距较大（{min_score} vs {max_score}），Persona 可能需要为不同对象添加差异化规则",  # noqa: E501  (中文消息折行破坏可读性)
-                    "scores": scores,
-                })
+                inconsistencies.append(
+                    {
+                        "type": "interlocutor_score_gap",
+                        "dimension": "interlocutor",
+                        "description": f"不同对话对象的验证分数差距较大（{min_score} vs {max_score}），Persona 可能需要为不同对象添加差异化规则",  # noqa: E501  (中文消息折行破坏可读性)
+                        "scores": scores,
+                    }
+                )
 
     # ── Situation 维度 ──
     if situation_results and len(situation_results) >= 2:
-        sit_scores = {
-            sit: result.get("overall_score", 0)
-            for sit, result in situation_results.items()
-        }
+        sit_scores = {sit: result.get("overall_score", 0) for sit, result in situation_results.items()}
         if sit_scores:
             max_sit = max(sit_scores.values())
             min_sit = min(sit_scores.values())
             if max_sit - min_sit > 25:
-                inconsistencies.append({
-                    "type": "situation_score_gap",
-                    "dimension": "situation",
-                    "description": f"不同场景类型的验证分数差距较大（{min_sit} vs {max_sit}），Persona 可能需要为不同场景添加条件规则",  # noqa: E501  (中文消息折行破坏可读性)
-                    "scores": sit_scores,
-                })
+                inconsistencies.append(
+                    {
+                        "type": "situation_score_gap",
+                        "dimension": "situation",
+                        "description": f"不同场景类型的验证分数差距较大（{min_sit} vs {max_sit}），Persona 可能需要为不同场景添加条件规则",  # noqa: E501  (中文消息折行破坏可读性)
+                        "scores": sit_scores,
+                    }
+                )
 
         # 检测 confront 场景中的特定违规
         confront_result = situation_results.get("confront")
         casual_result = situation_results.get("casual")
         if confront_result and casual_result:
             confront_violations = {
-                v.get("rule", "")[:80]
-                for v in confront_result.get("layer0_core_personality", {}).get("violations", [])
+                v.get("rule", "")[:80] for v in confront_result.get("layer0_core_personality", {}).get("violations", [])
             }
             casual_violations = {
-                v.get("rule", "")[:80]
-                for v in casual_result.get("layer0_core_personality", {}).get("violations", [])
+                v.get("rule", "")[:80] for v in casual_result.get("layer0_core_personality", {}).get("violations", [])
             }
             confront_only = confront_violations - casual_violations
             if confront_only:
-                inconsistencies.append({
-                    "type": "situation_specific_violation",
-                    "dimension": "situation",
-                    "description": "规则仅在 confront 场景下被违反，可能是战斗状态下的合理行为偏差，Persona 应允许条件例外",  # noqa: E501  (中文消息折行破坏可读性)
-                    "confront_only_violations": list(confront_only)[:5],
-                })
+                inconsistencies.append(
+                    {
+                        "type": "situation_specific_violation",
+                        "dimension": "situation",
+                        "description": "规则仅在 confront 场景下被违反，可能是战斗状态下的合理行为偏差，Persona 应允许条件例外",  # noqa: E501  (中文消息折行破坏可读性)
+                        "confront_only_violations": list(confront_only)[:5],
+                    }
+                )
 
     return inconsistencies
 
@@ -1258,19 +1350,23 @@ def _generate_recommendations(
     # ── 基于全局评分的建议 ──
     overall = global_result.get("overall_score", 0)
     if overall < 60:
-        recommendations.append({
-            "priority": "high",
-            "target": "global",
-            "issue": f"全局一致性评分仅为 {overall}，Persona 严重偏离角色实际表现",
-            "suggestion": "建议重新审视 Layer 0 核心规则，确保规则与角色对话数据一致",
-        })
+        recommendations.append(
+            {
+                "priority": "high",
+                "target": "global",
+                "issue": f"全局一致性评分仅为 {overall}，Persona 严重偏离角色实际表现",
+                "suggestion": "建议重新审视 Layer 0 核心规则，确保规则与角色对话数据一致",
+            }
+        )
     elif overall < 75:
-        recommendations.append({
-            "priority": "medium",
-            "target": "global",
-            "issue": f"全局一致性评分 {overall}，存在部分违反",
-            "suggestion": "检查 layer0_violations 中标记的规则，考虑添加条件或放宽绝对性表述",
-        })
+        recommendations.append(
+            {
+                "priority": "medium",
+                "target": "global",
+                "issue": f"全局一致性评分 {overall}，存在部分违反",
+                "suggestion": "检查 layer0_violations 中标记的规则，考虑添加条件或放宽绝对性表述",
+            }
+        )
 
     # ── 基于不一致性的建议 ──
     for inc in inconsistencies:
@@ -1279,57 +1375,66 @@ def _generate_recommendations(
         if inc_type == "phase_specific_violation":
             rule = inc.get("rule", "未知规则")
             violated = inc.get("violated_phases", [])
-            recommendations.append({
-                "priority": "medium",
-                "target": "Layer 0",
-                "issue": inc.get("description", ""),
-                "suggestion": f"为规则「{rule}」添加时期条件：在 {', '.join(violated)} 时期，此规则可以有例外或不同表现",  # noqa: E501  (中文消息折行破坏可读性)
-            })
+            recommendations.append(
+                {
+                    "priority": "medium",
+                    "target": "Layer 0",
+                    "issue": inc.get("description", ""),
+                    "suggestion": f"为规则「{rule}」添加时期条件：在 {', '.join(violated)} 时期，此规则可以有例外或不同表现",  # noqa: E501  (中文消息折行破坏可读性)
+                }
+            )
 
         elif inc_type == "interlocutor_score_gap":
             scores = inc.get("scores", {})
-            recommendations.append({
-                "priority": "medium",
-                "target": "Layer 2-3",
-                "issue": inc.get("description", ""),
-                "suggestion": f"考虑在 Layer 2 或 Layer 3 中添加针对不同对话对象的表达差异规则，当前分数差异：{scores}",
-            })
+            recommendations.append(
+                {
+                    "priority": "medium",
+                    "target": "Layer 2-3",
+                    "issue": inc.get("description", ""),
+                    "suggestion": (
+                        f"考虑在 Layer 2 或 Layer 3 中添加针对不同对话对象的表达差异规则，当前分数差异：{scores}"
+                    ),
+                }
+            )
 
         elif inc_type == "situation_score_gap":
             scores = inc.get("scores", {})
-            recommendations.append({
-                "priority": "medium",
-                "target": "Layer 0-2",
-                "issue": inc.get("description", ""),
-                "suggestion": f"考虑为不同场景类型（confront/casual/comfort）添加条件规则，当前分数差异：{scores}",
-            })
+            recommendations.append(
+                {
+                    "priority": "medium",
+                    "target": "Layer 0-2",
+                    "issue": inc.get("description", ""),
+                    "suggestion": f"考虑为不同场景类型（confront/casual/comfort）添加条件规则，当前分数差异：{scores}",
+                }
+            )
 
         elif inc_type == "situation_specific_violation":
             violations = inc.get("confront_only_violations", [])
-            recommendations.append({
-                "priority": "low",
-                "target": "Layer 0",
-                "issue": inc.get("description", ""),
-                "suggestion": f"为 confront 场景添加例外条款，允许在战斗/对抗情境下的合理偏差。涉及规则：{violations[:3]}",  # noqa: E501  (中文消息折行破坏可读性)
-            })
+            recommendations.append(
+                {
+                    "priority": "low",
+                    "target": "Layer 0",
+                    "issue": inc.get("description", ""),
+                    "suggestion": f"为 confront 场景添加例外条款，允许在战斗/对抗情境下的合理偏差。涉及规则：{violations[:3]}",  # noqa: E501  (中文消息折行破坏可读性)
+                }
+            )
 
     # ── 数据源差异建议 ──
     if len(source_results) >= 2:
-        source_scores = {
-            src: result.get("overall_score", 0)
-            for src, result in source_results.items()
-        }
+        source_scores = {src: result.get("overall_score", 0) for src, result in source_results.items()}
         if source_scores:
             max_src = max(source_scores.values())
             min_src = min(source_scores.values())
             if max_src - min_src > 15:
                 lower_src = min(source_scores, key=lambda k: source_scores[k])
-                recommendations.append({
-                    "priority": "low",
-                    "target": "data_quality",
-                    "issue": f"数据源一致性差异：{source_scores}",
-                    "suggestion": f"{lower_src} 数据源的一致性较低，可能是因为该来源对话场景较单一。建议补充更多样化的{lower_src}数据",  # noqa: E501  (中文消息折行破坏可读性)
-                })
+                recommendations.append(
+                    {
+                        "priority": "low",
+                        "target": "data_quality",
+                        "issue": f"数据源一致性差异：{source_scores}",
+                        "suggestion": f"{lower_src} 数据源的一致性较低，可能是因为该来源对话场景较单一。建议补充更多样化的{lower_src}数据",  # noqa: E501  (中文消息折行破坏可读性)
+                    }
+                )
 
     # ── 低置信度切片警告 ──
     low_confidence_slices = []
@@ -1341,12 +1446,14 @@ def _generate_recommendations(
             low_confidence_slices.append(f"interlocutor:{person}(n={result.get('_sample_size', 0)})")
 
     if low_confidence_slices:
-        recommendations.append({
-            "priority": "info",
-            "target": "data_coverage",
-            "issue": f"以下切片样本量不足，验证结果可靠性有限：{', '.join(low_confidence_slices)}",
-            "suggestion": "补充更多对话数据以提高切片验证的置信度",
-        })
+        recommendations.append(
+            {
+                "priority": "info",
+                "target": "data_coverage",
+                "issue": f"以下切片样本量不足，验证结果可靠性有限：{', '.join(low_confidence_slices)}",
+                "suggestion": "补充更多对话数据以提高切片验证的置信度",
+            }
+        )
 
     return recommendations
 
@@ -1398,20 +1505,18 @@ def _build_slice_quality_overview(
     }
 
     # 维度覆盖统计
-    total_slices = (
-        len(phase_results) + len(interlocutor_results)
-        + len(situation_results) + len(source_results)
-    )
+    total_slices = len(phase_results) + len(interlocutor_results) + len(situation_results) + len(source_results)
     high_conf = sum(
-        1 for results in [phase_results, interlocutor_results, situation_results, source_results]
-        for r in results.values() if r.get("_confidence") == "high"
+        1
+        for results in [phase_results, interlocutor_results, situation_results, source_results]
+        for r in results.values()
+        if r.get("_confidence") == "high"
     )
 
     # 覆盖率：有数据切片的维度数 / 总维度数
     # 有数据的维度（至少1个切片）计为已覆盖
     covered_dims = sum(
-        1 for d in [phase_results, interlocutor_results, situation_results, source_results]
-        if len(d) >= 1
+        1 for d in [phase_results, interlocutor_results, situation_results, source_results] if len(d) >= 1
     )
 
     overview["meta"] = {
@@ -1428,6 +1533,7 @@ def _build_slice_quality_overview(
 # ──────────────────────────────────────────────
 # CLI
 # ──────────────────────────────────────────────
+
 
 def main():
     parser = argparse.ArgumentParser(

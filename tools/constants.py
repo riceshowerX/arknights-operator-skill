@@ -129,26 +129,37 @@ FACTION_CATEGORY_PHASE: dict[str, str] = {
 }
 
 # 内容聚类关键词 — 用于 fallback 推断
+# 时期标记分两层（v3.7.0）：
+#   - STRONG：只在特定时期成立的专有名词/事件，单条台词命中即可作为行级证据
+#   - WEAK：泰拉世界通用词汇（佣兵、战场、感染者…），全时期都可能出现，
+#     只允许参与「整份语料」的聚类倾向判断，不能给单条台词定性
+# 旧版把两层混在一个表里按等权计票，导致 W 的 38 条语音因为「佣兵」「战场」
+# 「行动」被判成 early —— 这些词在她的任何时期都会出现，等于没有证据。
+PHASE_STRONG_MARKERS: dict[str, list[str]] = {
+    "early": ["切尔诺伯格", "塔露拉", "整合运动"],
+    "babel": ["巴别塔", "特蕾西娅", "特雷西斯", "王旗", "摄政王", "和平协议", "卡兹戴尔内战"],
+    "resurrected": ["伦蒂尼姆", "飞空艇", "黑冠", "赦罪师", "飞地"],
+}
+
+PHASE_WEAK_MARKERS: dict[str, list[str]] = {
+    "early": ["天灾", "矿石病", "感染者", "佣兵", "雇佣兵", "战场", "撤退", "行动"],
+    "babel": ["卡兹戴尔", "内战", "萨卡兹", "正统"],
+    "resurrected": ["巫术", "复活", "城防", "维多利亚"],
+}
+
+# 兼容旧接口：下游（聚类、活动名判断）仍读 CLUSTER_KEYWORDS。
+# 顺序为「强标记 + 弱标记」，语义上等价于旧表的并集。
 CLUSTER_KEYWORDS: dict[str, list[str]] = {
-    "early": [
-        "切尔诺伯格", "整合运动", "塔露拉", "天灾", "矿石病", "感染者",
-        "佣兵", "雇佣兵", "战场", "撤退", "行动",
-    ],
-    "babel": [
-        "巴别塔", "特蕾西娅", "特雷西斯", "卡兹戴尔", "内战", "萨卡兹",
-        "王旗", "正统", "摄政王", "和平协议",
-    ],
-    "resurrected": [
-        "伦蒂尼姆", "飞空艇", "黑冠", "赦罪师", "巫术", "复活",
-        "飞地", "城防", "维多利亚",
-    ],
+    phase: PHASE_STRONG_MARKERS.get(phase, []) + PHASE_WEAK_MARKERS.get(phase, [])
+    for phase in ("early", "babel", "resurrected")
 }
 
 # 干员页面名 → 语音行默认时期（快速路径 / 离线缓存）
 # 新增角色时无需手动添加 — phase_inferrer 会从 PRTS 分类标签自动推断
 OPERATOR_DEFAULT_PHASE: dict[str, str] = {
     "魔王": "resurrected",
-    "W": "early",
+    # PRTS 分类：属于巴别塔的干员（与 phase_inferrer 的自动推断结论一致）
+    "W": "babel",
 }
 
 # ──────────────────────────────────────────────
@@ -231,7 +242,7 @@ PRTS_REQUEST_INTERVAL: float = 0.3  # 最小请求间隔（秒），适度放宽
 # ──────────────────────────────────────────────
 
 # slug 格式验证正则：仅允许小写字母、数字和连字符
-SLUG_RE: re.Pattern[str] = re.compile(r'^[a-z0-9][-a-z0-9]*$')
+SLUG_RE: re.Pattern[str] = re.compile(r"^[a-z0-9][-a-z0-9]*$")
 
 # 正则复杂度限制（防止 ReDoS）
 MAX_REGEX_LENGTH: int = 500
@@ -242,7 +253,7 @@ MAX_REGEX_REPETITION_NESTING: int = 3
 # ──────────────────────────────────────────────
 
 # 场景标题正则（wikitext 中 === 标题 === 或 == 标题 ==）
-SCENE_HEADER_RE: re.Pattern[str] = re.compile(r'^={2,4}\s*(.+?)\s*={2,4}', re.MULTILINE)
+SCENE_HEADER_RE: re.Pattern[str] = re.compile(r"^={2,4}\s*(.+?)\s*={2,4}", re.MULTILINE)
 
 # Wikitext 对话行正则（'''角色名'''：台词）
 WIKITEXT_DIALOGUE_RE: re.Pattern[str] = re.compile(
@@ -257,13 +268,13 @@ SCRIPT_DIALOGUE_RE: re.Pattern[str] = re.compile(
 
 # 脚本控制指令正则（需要过滤掉）
 SCRIPT_CONTROL_RE: re.Pattern[str] = re.compile(
-    r'\[PlayMusic[^\]]*\]|\[StopMusic[^\]]*\]'
-    r'|\[soundchannel[^\]]*\]|\[SoundChannel[^\]]*\]'
-    r'|\[delay[^\]]*\]|\[Delay[^\]]*\]'
+    r"\[PlayMusic[^\]]*\]|\[StopMusic[^\]]*\]"
+    r"|\[soundchannel[^\]]*\]|\[SoundChannel[^\]]*\]"
+    r"|\[delay[^\]]*\]|\[Delay[^\]]*\]"
 )
 
 # 时间线正则（从 knowledge.md 提取）
-TIMELINE_RE: re.Pattern[str] = re.compile(r'###\s*(\d{3,4})\s*[-–—]\s*(\d{3,4})\s*(.+)')
+TIMELINE_RE: re.Pattern[str] = re.compile(r"###\s*(\d{3,4})\s*[-–—]\s*(\d{3,4})\s*(.+)")
 
 # ──────────────────────────────────────────────
 # 核心类型定义

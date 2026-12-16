@@ -42,6 +42,7 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_atomic_write_json_unicode(self):
         """原子写入含 Unicode 的 JSON"""
         from shared_utils import atomic_write_json
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "unicode.json"
             data = {"name": "特蕾西娅", "emoji": "🗡️", "空": ""}
@@ -52,6 +53,7 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_atomic_write_json_large(self):
         """原子写入大 JSON（>1MB）"""
         from shared_utils import atomic_write_json
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "large.json"
             data = {"items": [{"id": i, "text": "测试" * 100} for i in range(5000)]}
@@ -61,6 +63,7 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_load_json_safe_empty_file(self):
         """安全加载空文件"""
         from shared_utils import load_json_safe
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "empty.json"
             filepath.write_text("", encoding="utf-8")
@@ -70,6 +73,7 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_load_json_safe_array(self):
         """安全加载 JSON 数组（非对象）"""
         from shared_utils import load_json_safe
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "array.json"
             filepath.write_text("[1, 2, 3]", encoding="utf-8")
@@ -80,6 +84,7 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_validate_slug_valid(self):
         """合法 slug 验证"""
         from shared_utils import validate_slug
+
         self.assertEqual(validate_slug("te-lei-xi-ya"), "te-lei-xi-ya")
         self.assertEqual(validate_slug("a-mi-ya"), "a-mi-ya")
         self.assertEqual(validate_slug("w"), "w")
@@ -87,6 +92,7 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_validate_slug_path_traversal(self):
         """slug 路径遍历攻击防护"""
         from shared_utils import validate_slug
+
         with self.assertRaises(ValueError):
             validate_slug("../etc/passwd")
         with self.assertRaises(ValueError):
@@ -97,12 +103,14 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_validate_slug_empty(self):
         """空 slug 验证"""
         from shared_utils import validate_slug
+
         with self.assertRaises(ValueError):
             validate_slug("")
 
     def test_validate_path_allowed(self):
         """合法路径验证（显式给出白名单，避免依赖 cwd/home 的偶然通过）"""
         from shared_utils import validate_path
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = os.path.join(tmpdir, "test.json")
             Path(filepath).touch()
@@ -112,6 +120,7 @@ class TestBoundarySharedUtils(unittest.TestCase):
     def test_validate_path_escape(self):
         """穿越路径抛出 ValueError（真正构造 .. 穿越，而不是依赖平台差异）"""
         from shared_utils import validate_path
+
         with tempfile.TemporaryDirectory() as tmpdir:
             allowed = Path(tmpdir) / "allowed"
             allowed.mkdir()
@@ -133,12 +142,14 @@ class TestBoundaryGameDataParser(unittest.TestCase):
     def test_clean_wikitext_empty(self):
         """空 wikitext 清理"""
         from game_data_parser import clean_wikitext
+
         self.assertEqual(clean_wikitext(""), "")
         self.assertEqual(clean_wikitext("   "), "")
 
     def test_clean_wikitext_nested_html_comments(self):
         """嵌套 HTML 注释清理"""
         from game_data_parser import clean_wikitext
+
         result = clean_wikitext("hello<!-- outer <!-- inner --> -->world")
         # 至少不应崩溃
         self.assertIsInstance(result, str)
@@ -146,12 +157,14 @@ class TestBoundaryGameDataParser(unittest.TestCase):
     def test_clean_wikitext_deep_wiki_links(self):
         """多层嵌套 wiki 链接"""
         from game_data_parser import clean_wikitext
+
         result = clean_wikitext("[[罗德岛|[[内部链接|显示]]]]")
         self.assertIsInstance(result, str)
 
     def test_to_slug_special_characters(self):
         """特殊字符的 slug 生成"""
         from game_data_parser import to_slug
+
         # 纯数字
         self.assertIsInstance(to_slug("123"), str)
         # 混合
@@ -160,11 +173,13 @@ class TestBoundaryGameDataParser(unittest.TestCase):
     def test_detect_page_type_empty(self):
         """空页面类型检测"""
         from game_data_parser import _detect_page_type
+
         self.assertEqual(_detect_page_type(""), "unknown")
 
     def test_extract_template_body_malformed(self):
         """畸形模板提取"""
         from game_data_parser import _extract_template_body
+
         # 未闭合的模板
         result = _extract_template_body("{{Charinfo\n|name=测试", "Charinfo")
         # 不应崩溃
@@ -173,6 +188,7 @@ class TestBoundaryGameDataParser(unittest.TestCase):
     def test_parse_report_in_output(self):
         """extract_operator_data_from_wikitext 输出包含 _parse_report"""
         from game_data_parser import extract_operator_data_from_wikitext
+
         # 空白页面
         result = extract_operator_data_from_wikitext("", "测试角色")
         self.assertIn("_parse_report", result)
@@ -186,6 +202,7 @@ class TestBoundaryGameDataParser(unittest.TestCase):
     def test_parse_report_with_data(self):
         """有数据时 _parse_report 正确记录"""
         from game_data_parser import extract_operator_data_from_wikitext
+
         wikitext = "{{Charinfo\n|name=阿米娅\n|职业=术师\n}}\n== 干员档案 ==\n测试内容"
         result = extract_operator_data_from_wikitext(wikitext, "阿米娅")
         report = result["_parse_report"]
@@ -196,6 +213,7 @@ class TestBoundaryGameDataParser(unittest.TestCase):
     def test_parse_report_warnings(self):
         """不完整数据产生警告"""
         from game_data_parser import extract_operator_data_from_wikitext
+
         # 只有名字没有其他信息的简陋页面
         wikitext = "== 干员档案 ==\n一些基础信息"
         result = extract_operator_data_from_wikitext(wikitext, "无名角色")
@@ -210,6 +228,7 @@ class TestBoundaryDialogueFingerprint(unittest.TestCase):
     def test_generate_fingerprint_single_line(self):
         """单行对话的指纹生成"""
         from dialogue_fingerprint import generate_fingerprint
+
         result = generate_fingerprint([{"text": "我在。"}], "测试")
         self.assertEqual(result["dialogue_count"], 1)
         self.assertIn("dimensions", result)
@@ -217,6 +236,7 @@ class TestBoundaryDialogueFingerprint(unittest.TestCase):
     def test_generate_fingerprint_very_long_text(self):
         """超长文本行"""
         from dialogue_fingerprint import generate_fingerprint
+
         long_text = "我" * 10000
         result = generate_fingerprint([{"text": long_text}], "测试")
         self.assertIn("dimensions", result)
@@ -224,20 +244,21 @@ class TestBoundaryDialogueFingerprint(unittest.TestCase):
     def test_generate_fingerprint_special_chars(self):
         """特殊字符对话"""
         from dialogue_fingerprint import generate_fingerprint
-        result = generate_fingerprint(
-            [{"text": "……！？「」『』—・♪★☆"}], "测试"
-        )
+
+        result = generate_fingerprint([{"text": "……！？「」『』—・♪★☆"}], "测试")
         self.assertIn("dimensions", result)
 
     def test_analyze_pause_markers_no_pauses(self):
         """无停顿标记的对话"""
         from dialogue_fingerprint import analyze_pause_markers
+
         result = analyze_pause_markers([{"text": "你好世界"}])
         self.assertEqual(result["ellipsis_pct"], 0.0)
 
     def test_analyze_sentence_length_single_char(self):
         """单字符句子"""
         from dialogue_fingerprint import analyze_sentence_length_distribution
+
         result = analyze_sentence_length_distribution([{"text": "好"}])
         self.assertIn("avg_length", result)
 
@@ -248,29 +269,36 @@ class TestBoundaryRelationshipGraph(unittest.TestCase):
     def test_extract_entities_empty_text(self):
         """空文本实体提取"""
         from relationship_graph import extract_entities
+
         result = extract_entities("")
         self.assertIsInstance(result, list)
 
     def test_extract_entities_no_match(self):
         """无匹配的文本"""
         from relationship_graph import extract_entities
+
         result = extract_entities("这段话里没有任何角色名")
         self.assertEqual(len(result), 0)
 
     def test_compute_relationship_strength_zero(self):
         """零值输入的关系强度"""
         from relationship_graph import compute_relationship_strength
+
         result = compute_relationship_strength(
-            co_occurrence=0, total_lines=100,
-            sentiment_words=[], dialogue_count=0,
+            co_occurrence=0,
+            total_lines=100,
+            sentiment_words=[],
+            dialogue_count=0,
         )
         self.assertEqual(result, 0.0)
 
     def test_compute_relationship_strength_max(self):
         """最大值输入的关系强度"""
         from relationship_graph import compute_relationship_strength
+
         result = compute_relationship_strength(
-            co_occurrence=100, total_lines=100,
+            co_occurrence=100,
+            total_lines=100,
             sentiment_words=["温柔", "信任", "爱", "牵挂"],
             dialogue_count=80,
         )
@@ -280,6 +308,7 @@ class TestBoundaryRelationshipGraph(unittest.TestCase):
     def test_normalize_name_unknown(self):
         """未知英文名标准化"""
         from relationship_graph import normalize_name
+
         result = normalize_name("UnknownCharacter")
         # 不在别名映射中，可能在 operators 中查找或返回原名
         self.assertIsInstance(result, (str, type(None)))
@@ -291,6 +320,7 @@ class TestBoundaryContextAnnotator(unittest.TestCase):
     def test_annotate_voice_line_empty_text(self):
         """空文本语音行标注"""
         from context_annotator import annotate_voice_line
+
         line = {"label": "交谈1", "text": ""}
         result = annotate_voice_line(line, 0, default_phase="resurrected")
         self.assertIn("text", result)
@@ -298,6 +328,7 @@ class TestBoundaryContextAnnotator(unittest.TestCase):
     def test_annotate_voice_line_no_label(self):
         """缺少 label 的语音行"""
         from context_annotator import annotate_voice_line
+
         line = {"text": "你好"}
         result = annotate_voice_line(line, 0)
         self.assertIn("text", result)
@@ -305,6 +336,7 @@ class TestBoundaryContextAnnotator(unittest.TestCase):
     def test_build_context_json_empty_data(self):
         """空 operator_data 构建 context.json"""
         from context_annotator import build_context_json
+
         minimal_data = {"name_zh": "测试", "slug": "test", "source_url": "http://example.com"}
         result = build_context_json(minimal_data, [], [])
         self.assertIn("annotated_lines", result)
@@ -317,12 +349,14 @@ class TestBoundarySpeechActAnalyzer(unittest.TestCase):
     def test_classify_empty_text(self):
         """空文本话语行为分类"""
         from speech_act_analyzer import classify_speech_acts
+
         result = classify_speech_acts("")
         self.assertIsInstance(result, list)
 
     def test_classify_plain_statement(self):
         """普通陈述句（无特殊行为）"""
         from speech_act_analyzer import classify_speech_acts
+
         result = classify_speech_acts("今天天气不错。")
         # 可能返回空列表或非特殊行为
         self.assertIsInstance(result, list)
@@ -330,6 +364,7 @@ class TestBoundarySpeechActAnalyzer(unittest.TestCase):
     def test_classify_multiple_acts(self):
         """一句话触发多种行为"""
         from speech_act_analyzer import classify_speech_acts
+
         # "我一定会保护你" → commit + 可能有其他
         result = classify_speech_acts("我一定会保护你！")
         act_types = [a["type"] for a in result]
@@ -342,6 +377,7 @@ class TestBoundaryTemporalSlicer(unittest.TestCase):
     def test_detect_emotion_arc_single_phase(self):
         """单时期情感弧线"""
         from temporal_slicer import detect_emotion_arc
+
         result = detect_emotion_arc(
             {"early": {"ellipsis_pct": 20, "negation_pct": 10}},
             [{"id": "early"}],
@@ -351,6 +387,7 @@ class TestBoundaryTemporalSlicer(unittest.TestCase):
     def test_detect_emotion_arc_empty(self):
         """空数据情感弧线"""
         from temporal_slicer import detect_emotion_arc
+
         result = detect_emotion_arc({}, [])
         self.assertIn("arc", result)
 
@@ -366,6 +403,7 @@ class TestMannWhitneyU(unittest.TestCase):
     def test_identical_samples(self):
         """相同样本 → p-value 应接近 1"""
         from temporal_slicer import _mann_whitney_u
+
         x = [1.0, 2.0, 3.0, 4.0, 5.0]
         y = [1.0, 2.0, 3.0, 4.0, 5.0]
         u, p = _mann_whitney_u(x, y)
@@ -375,6 +413,7 @@ class TestMannWhitneyU(unittest.TestCase):
     def test_clear_separation(self):
         """完全分离的两组 → p-value 应很小"""
         from temporal_slicer import _mann_whitney_u
+
         x = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
         y = [20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0]
         u, p = _mann_whitney_u(x, y)
@@ -383,6 +422,7 @@ class TestMannWhitneyU(unittest.TestCase):
     def test_empty_sample(self):
         """空样本返回 (0.0, 1.0)"""
         from temporal_slicer import _mann_whitney_u
+
         u, p = _mann_whitney_u([], [1.0, 2.0])
         self.assertEqual(u, 0.0)
         self.assertEqual(p, 1.0)
@@ -390,6 +430,7 @@ class TestMannWhitneyU(unittest.TestCase):
     def test_single_element(self):
         """单元素样本"""
         from temporal_slicer import _mann_whitney_u
+
         u, p = _mann_whitney_u([1.0], [100.0])
         # 单元素样本统计检验力不足，但不应崩溃
         self.assertIsInstance(u, float)
@@ -398,6 +439,7 @@ class TestMannWhitneyU(unittest.TestCase):
     def test_ties_handling(self):
         """并列值处理"""
         from temporal_slicer import _mann_whitney_u
+
         x = [1.0, 2.0, 3.0, 4.0, 5.0]
         y = [3.0, 4.0, 5.0, 6.0, 7.0]
         u, p = _mann_whitney_u(x, y)
@@ -410,6 +452,7 @@ class TestMannWhitneyU(unittest.TestCase):
     def test_u_statistic_range(self):
         """U 统计量范围验证"""
         from temporal_slicer import _mann_whitney_u
+
         n1, n2 = 10, 12
         x = [float(i) for i in range(n1)]
         y = [float(i + 5) for i in range(n2)]
@@ -425,6 +468,7 @@ class TestCohenD(unittest.TestCase):
     def test_zero_effect(self):
         """完全相同的两组 → d ≈ 0"""
         from temporal_slicer import _cohen_d
+
         x = [1.0, 2.0, 3.0, 4.0, 5.0]
         y = [1.0, 2.0, 3.0, 4.0, 5.0]
         d = _cohen_d(x, y)
@@ -433,6 +477,7 @@ class TestCohenD(unittest.TestCase):
     def test_large_effect(self):
         """差异很大的两组 → |d| > 0.8"""
         from temporal_slicer import _cohen_d
+
         x = [1.0, 2.0, 3.0, 4.0, 5.0]
         y = [50.0, 60.0, 70.0, 80.0, 90.0]
         d = _cohen_d(x, y)
@@ -441,12 +486,14 @@ class TestCohenD(unittest.TestCase):
     def test_empty_sample(self):
         """空样本 → d = 0"""
         from temporal_slicer import _cohen_d
+
         d = _cohen_d([], [1.0, 2.0])
         self.assertEqual(d, 0.0)
 
     def test_single_element(self):
         """单元素 → 标准差为 0 → d = 0"""
         from temporal_slicer import _cohen_d
+
         d = _cohen_d([1.0], [2.0])
         # 单元素无法计算有效标准差
         self.assertIsInstance(d, float)
@@ -454,6 +501,7 @@ class TestCohenD(unittest.TestCase):
     def test_direction_detected_in_diff(self):
         """compare_metrics_v2 正确标记差异方向"""
         from temporal_slicer import compare_metrics_v2
+
         baseline = {"ellipsis_pct": 10.0}
         comparison = {"ellipsis_pct": 50.0}
         diffs = compare_metrics_v2(baseline, comparison)
@@ -470,15 +518,15 @@ class TestCompareMetricsV2(unittest.TestCase):
     def test_with_raw_values_statistical(self):
         """提供原始数值时执行统计检验"""
         from temporal_slicer import compare_metrics_v2
+
         baseline = {"ellipsis_pct": 30.0, "avg_sentence_length": 8.0}
         comparison = {"ellipsis_pct": 50.0, "avg_sentence_length": 15.0}
         # 注意：baseline_values 的 key 需与指标名匹配
-        baseline_vals = {"ellipsis_pct": [25, 30, 35, 28, 32] * 3,
-                         "sentence_lengths": [7, 8, 9, 8, 7] * 3}
-        comparison_vals = {"ellipsis_pct": [45, 50, 55, 48, 52] * 3,
-                           "sentence_lengths": [14, 15, 16, 15, 14] * 3}
+        baseline_vals = {"ellipsis_pct": [25, 30, 35, 28, 32] * 3, "sentence_lengths": [7, 8, 9, 8, 7] * 3}
+        comparison_vals = {"ellipsis_pct": [45, 50, 55, 48, 52] * 3, "sentence_lengths": [14, 15, 16, 15, 14] * 3}
         diffs = compare_metrics_v2(
-            baseline, comparison,
+            baseline,
+            comparison,
             baseline_values=baseline_vals,
             comparison_values=comparison_vals,
         )
@@ -489,6 +537,7 @@ class TestCompareMetricsV2(unittest.TestCase):
     def test_without_raw_values_fallback(self):
         """无原始数值时退回旧逻辑"""
         from temporal_slicer import compare_metrics_v2
+
         baseline = {"ellipsis_pct": 30.0}
         comparison = {"ellipsis_pct": 50.0}
         diffs = compare_metrics_v2(baseline, comparison)
@@ -498,15 +547,15 @@ class TestCompareMetricsV2(unittest.TestCase):
     def test_significance_levels(self):
         """显著性等级正确映射"""
         from temporal_slicer import compare_metrics_v2
+
         # 构造极端差异
         baseline = {"ellipsis_pct": 5.0, "avg_sentence_length": 3.0}
         comparison = {"ellipsis_pct": 80.0, "avg_sentence_length": 30.0}
-        baseline_vals = {"ellipsis_pct": [4, 5, 6] * 5,
-                         "avg_sentence_length": [2, 3, 4] * 5}
-        comparison_vals = {"ellipsis_pct": [75, 80, 85] * 5,
-                           "avg_sentence_length": [28, 30, 32] * 5}
+        baseline_vals = {"ellipsis_pct": [4, 5, 6] * 5, "avg_sentence_length": [2, 3, 4] * 5}
+        comparison_vals = {"ellipsis_pct": [75, 80, 85] * 5, "avg_sentence_length": [28, 30, 32] * 5}
         diffs = compare_metrics_v2(
-            baseline, comparison,
+            baseline,
+            comparison,
             baseline_values=baseline_vals,
             comparison_values=comparison_vals,
         )
@@ -521,6 +570,7 @@ class TestSemVer(unittest.TestCase):
     def test_semver_ordering(self):
         """版本号排序"""
         from version_manager import _SemVer
+
         v10 = _SemVer(1, 0)
         v11 = _SemVer(1, 1)
         v20 = _SemVer(2, 0)
@@ -531,6 +581,7 @@ class TestSemVer(unittest.TestCase):
     def test_semver_equality(self):
         """版本号相等"""
         from version_manager import _SemVer
+
         v1 = _SemVer(1, 5)
         v2 = _SemVer(1, 5)
         self.assertEqual(v1, v2)
@@ -539,12 +590,14 @@ class TestSemVer(unittest.TestCase):
     def test_semver_str(self):
         """版本号字符串表示"""
         from version_manager import _SemVer
+
         self.assertEqual(str(_SemVer(1, 0)), "v1.0")
         self.assertEqual(str(_SemVer(3, 14)), "v3.14")
 
     def test_parse_dir_version_standard(self):
         """标准格式目录名解析"""
         from version_manager import _parse_dir_version
+
         v = _parse_dir_version("v1.5")
         self.assertIsNotNone(v)
         self.assertEqual(v.major, 1)
@@ -553,6 +606,7 @@ class TestSemVer(unittest.TestCase):
     def test_parse_dir_version_legacy(self):
         """旧格式目录名解析"""
         from version_manager import _parse_dir_version
+
         v = _parse_dir_version("v3")
         self.assertIsNotNone(v)
         self.assertEqual(v.major, 3)
@@ -561,6 +615,7 @@ class TestSemVer(unittest.TestCase):
     def test_parse_dir_version_invalid(self):
         """非法目录名返回 None"""
         from version_manager import _parse_dir_version
+
         self.assertIsNone(_parse_dir_version("latest"))
         self.assertIsNone(_parse_dir_version("backup"))
         self.assertIsNone(_parse_dir_version("1.0"))  # 缺少 v 前缀
@@ -569,6 +624,7 @@ class TestSemVer(unittest.TestCase):
     def test_normalize_version_invalid(self):
         """非法版本号抛出 ValueError"""
         from version_manager import _normalize_version
+
         with self.assertRaises(ValueError):
             _normalize_version("")
         with self.assertRaises(ValueError):
@@ -579,6 +635,7 @@ class TestSemVer(unittest.TestCase):
     def test_normalize_version_valid(self):
         """合法版本号规范化"""
         from version_manager import _normalize_version
+
         self.assertEqual(_normalize_version("v1"), "v1.0")
         self.assertEqual(_normalize_version("v2.5"), "v2.5")
         self.assertEqual(_normalize_version("3"), "v3.0")
@@ -587,6 +644,7 @@ class TestSemVer(unittest.TestCase):
     def test_get_next_version_increment(self):
         """版本号递增"""
         from version_manager import _get_next_version
+
         with tempfile.TemporaryDirectory() as tmpdir:
             Path(tmpdir, "v1.0").mkdir()
             Path(tmpdir, "v1.1").mkdir()
@@ -596,6 +654,7 @@ class TestSemVer(unittest.TestCase):
     def test_get_next_version_gap(self):
         """版本号不连续（跳号）"""
         from version_manager import _get_next_version
+
         with tempfile.TemporaryDirectory() as tmpdir:
             Path(tmpdir, "v1.0").mkdir()
             Path(tmpdir, "v1.3").mkdir()
@@ -615,6 +674,7 @@ class TestRedosProtection(unittest.TestCase):
     def test_nested_quantifier_detected(self):
         """嵌套量词检测"""
         from canon_checker import _validate_regex_safety
+
         # 嵌套量词模式 (a+)+ 是经典 ReDoS 模式
         with self.assertRaises(ValueError):
             _validate_regex_safety(r"(a+)+", "test")
@@ -622,28 +682,33 @@ class TestRedosProtection(unittest.TestCase):
     def test_nested_star_detected(self):
         """嵌套星号检测"""
         from canon_checker import _validate_regex_safety
+
         with self.assertRaises(ValueError):
             _validate_regex_safety(r"(a*)*", "test")
 
     def test_safe_regex_passes(self):
         """安全正则通过"""
         from canon_checker import _validate_regex_safety
+
         # 非嵌套量词，安全
         _validate_regex_safety(r"特蕾西娅.*维多利亚", "test")  # 不应抛异常
 
     def test_safe_alternation_passes(self):
         """安全的选择分支通过"""
         from canon_checker import _validate_regex_safety
+
         _validate_regex_safety(r"(特蕾西娅|她).{0,10}", "test")
 
     def test_quantified_group_with_literal(self):
         """量词化字面量组（安全）"""
         from canon_checker import _validate_regex_safety
+
         _validate_regex_safety(r"[abc]+", "test")  # 字符类 + 量词，安全
 
     def test_validate_exclude_patterns(self):
         """exclude_patterns 安全检查"""
         from canon_checker import _validate_regex_safety
+
         # 这应该被拦截：exclude_patterns 中的恶意正则
         with self.assertRaises(ValueError):
             _validate_regex_safety(r"(x+)+$", "M999")
@@ -651,17 +716,20 @@ class TestRedosProtection(unittest.TestCase):
     def test_built_in_patterns_are_safe(self):
         """所有内置误解模式的正则都通过安全检查"""
         from canon_checker import _load_builtin_misconceptions
+
         misconceptions = _load_builtin_misconceptions()
         for m in misconceptions:
             for cp in m.get("check_patterns", []):
                 try:
                     from canon_checker import _validate_regex_safety
+
                     _validate_regex_safety(cp["pattern"], m["id"])
                 except ValueError:
                     self.fail(f"内置模式 {m['id']} 的 check_pattern 不安全: {cp['pattern']}")
             for ep in m.get("exclude_patterns", []):
                 try:
                     from canon_checker import _validate_regex_safety
+
                     _validate_regex_safety(ep, m["id"])
                 except ValueError:
                     self.fail(f"内置模式 {m['id']} 的 exclude_pattern 不安全: {ep}")
@@ -673,6 +741,7 @@ class TestContextSchemaValidation(unittest.TestCase):
     def test_valid_context(self):
         """合法 context.json 通过验证"""
         from shared_utils import validate_context
+
         data = {
             "character": "特蕾西娅",
             "slug": "te-lei-xi-ya",
@@ -697,6 +766,7 @@ class TestContextSchemaValidation(unittest.TestCase):
     def test_missing_required_fields(self):
         """缺少必填字段"""
         from shared_utils import validate_context
+
         data = {"character": "测试"}
         errors = validate_context(data)
         self.assertGreater(len(errors), 0)
@@ -709,6 +779,7 @@ class TestContextSchemaValidation(unittest.TestCase):
     def test_invalid_annotated_lines_type(self):
         """annotated_lines 类型错误"""
         from shared_utils import validate_context
+
         data = {
             "character": "测试",
             "slug": "test",
@@ -721,6 +792,7 @@ class TestContextSchemaValidation(unittest.TestCase):
     def test_line_missing_required_fields(self):
         """行缺少必填字段"""
         from shared_utils import validate_context
+
         data = {
             "character": "测试",
             "slug": "test",
@@ -733,6 +805,7 @@ class TestContextSchemaValidation(unittest.TestCase):
     def test_schema_version_warning(self):
         """schema_version 不匹配产生警告"""
         from shared_utils import validate_context
+
         data = {
             "character": "测试",
             "slug": "test",
@@ -747,6 +820,7 @@ class TestContextSchemaValidation(unittest.TestCase):
     def test_validate_context_file(self):
         """文件级别的 context 验证"""
         from shared_utils import validate_context_file
+
         with tempfile.TemporaryDirectory() as tmpdir:
             # 合法 context.json
             data = {
@@ -768,6 +842,7 @@ class TestContextSchemaValidation(unittest.TestCase):
     def test_validate_context_file_not_found(self):
         """不存在的文件验证"""
         from shared_utils import validate_context_file
+
         errors = validate_context_file("/nonexistent/context.json")
         self.assertGreater(len(errors), 0)
 
@@ -801,8 +876,7 @@ class TestExternalDataFiles(unittest.TestCase):
         """情感词典包含必要类别"""
         data = json.loads((DATA_DIR / "emotion_lexicon.json").read_text(encoding="utf-8"))
         required = {"温柔", "悲伤", "愤怒", "坚定", "希望"}
-        self.assertTrue(required.issubset(set(data.keys())),
-                        f"缺少类别: {required - set(data.keys())}")
+        self.assertTrue(required.issubset(set(data.keys())), f"缺少类别: {required - set(data.keys())}")
 
     def test_operator_db_file_exists(self):
         """operator_db.json 文件存在"""
@@ -893,12 +967,14 @@ class TestDialogueFingerprintExternalData(unittest.TestCase):
     def test_emotion_lexicon_loaded(self):
         """情感词典已加载"""
         from dialogue_fingerprint import EMOTION_LEXICON
+
         self.assertIsInstance(EMOTION_LEXICON, dict)
         self.assertGreater(len(EMOTION_LEXICON), 0)
 
     def test_emotion_lexicon_weights_positive(self):
         """情感词典权重为正"""
         from dialogue_fingerprint import EMOTION_LEXICON
+
         for emotion, words in EMOTION_LEXICON.items():
             for item in words:
                 self.assertGreater(item[1], 0, f"{emotion}/{item[0]} 权重应为正数")
@@ -906,6 +982,7 @@ class TestDialogueFingerprintExternalData(unittest.TestCase):
     def test_load_custom_lexicon(self):
         """自定义情感词典加载"""
         from dialogue_fingerprint import _load_emotion_lexicon
+
         with tempfile.TemporaryDirectory() as tmpdir:
             custom = {"测试情感": [{"word": "测试词", "weight": 1.5}]}
             filepath = Path(tmpdir) / "custom.json"
@@ -921,6 +998,7 @@ class TestRelationshipGraphExternalData(unittest.TestCase):
     def test_operator_db_loaded(self):
         """角色名库已加载"""
         from relationship_graph import load_operator_db
+
         op_db, _ = load_operator_db()
         self.assertIsInstance(op_db, dict)
         self.assertGreater(len(op_db), 0)
@@ -928,6 +1006,7 @@ class TestRelationshipGraphExternalData(unittest.TestCase):
     def test_alias_map_loaded(self):
         """别名映射已加载"""
         from relationship_graph import load_operator_db
+
         _, alias_map = load_operator_db()
         self.assertIsInstance(alias_map, dict)
         self.assertGreater(len(alias_map), 0)
@@ -935,6 +1014,7 @@ class TestRelationshipGraphExternalData(unittest.TestCase):
     def test_core_characters_present(self):
         """核心角色存在于名库"""
         from relationship_graph import load_operator_db
+
         op_db, _ = load_operator_db()
         core = ["特蕾西娅", "阿米娅", "博士", "凯尔希"]
         for name in core:
@@ -943,6 +1023,7 @@ class TestRelationshipGraphExternalData(unittest.TestCase):
     def test_load_operator_db_from_file(self):
         """从文件加载角色名库"""
         from relationship_graph import load_operator_db
+
         with tempfile.TemporaryDirectory() as tmpdir:
             custom = {
                 "operators": {"测试角色": {"en": "TestOp", "race": "测试种族", "faction": "测试阵营"}},
@@ -961,17 +1042,16 @@ class TestSpeechActExternalData(unittest.TestCase):
     def test_speech_act_rules_loaded(self):
         """话语行为规则已加载"""
         from speech_act_analyzer import SPEECH_ACT_RULES
+
         self.assertIsInstance(SPEECH_ACT_RULES, list)
         self.assertGreater(len(SPEECH_ACT_RULES), 0)
 
     def test_load_custom_rules(self):
         """自定义规则加载"""
         from speech_act_analyzer import _load_speech_act_rules
+
         with tempfile.TemporaryDirectory() as tmpdir:
-            custom = [
-                {"pattern": r"测试规则", "type": "test_type",
-                 "confidence": 0.8, "label": "测试标签"}
-            ]
+            custom = [{"pattern": r"测试规则", "type": "test_type", "confidence": 0.8, "label": "测试标签"}]
             filepath = Path(tmpdir) / "custom.json"
             filepath.write_text(json.dumps(custom, ensure_ascii=False), encoding="utf-8")
             result = _load_speech_act_rules(str(filepath))
@@ -991,24 +1071,28 @@ class TestPipelineDualMode(unittest.TestCase):
     def test_pipeline_config_default_mode(self):
         """PipelineConfig 默认模式为 subprocess"""
         from pipeline import PipelineConfig
+
         config = PipelineConfig(name="测试")
         self.assertEqual(config.mode, "subprocess")
 
     def test_pipeline_config_function_mode(self):
         """PipelineConfig 函数模式"""
         from pipeline import PipelineConfig
+
         config = PipelineConfig(name="测试", mode="function")
         self.assertEqual(config.mode, "function")
 
     def test_pipeline_config_slug_auto(self):
         """slug 自动生成"""
         from pipeline import PipelineConfig
+
         config = PipelineConfig(name="特蕾西娅")
         self.assertEqual(config.slug, "te-lei-xi-ya")
 
     def test_pipeline_runner_creation(self):
         """PipelineRunner 创建"""
         from pipeline import PipelineConfig, PipelineRunner
+
         config = PipelineConfig(name="测试", mode="subprocess")
         runner = PipelineRunner(config)
         self.assertIsNotNone(runner)
@@ -1016,12 +1100,14 @@ class TestPipelineDualMode(unittest.TestCase):
     def test_run_tool_subprocess_invalid_tool(self):
         """subprocess 模式调用不存在的工具"""
         from pipeline import run_tool_subprocess
+
         result = run_tool_subprocess("nonexistent_tool_xyz", [], "测试")
         self.assertFalse(result)
 
     def test_run_tool_function_import(self):
         """function 模式导入测试"""
         from pipeline import run_tool_function
+
         # 不存在的模块应返回 False
         result = run_tool_function("nonexistent_tool_xyz", [], "测试")
         self.assertFalse(result)
@@ -1079,8 +1165,10 @@ class TestEndToEndIntegration(unittest.TestCase):
 
         # 计算关系强度
         strength = compute_relationship_strength(
-            co_occurrence=10, total_lines=50,
-            sentiment_words=["温柔"], dialogue_count=5,
+            co_occurrence=10,
+            total_lines=50,
+            sentiment_words=["温柔"],
+            dialogue_count=5,
         )
         self.assertGreater(strength, 0.0)
 
@@ -1187,6 +1275,7 @@ class TestTypeConsistency(unittest.TestCase):
     def test_speech_act_result_structure(self):
         """话语行为结果结构一致"""
         from speech_act_analyzer import classify_speech_acts
+
         texts = ["我在", "你愿意吗？", "别怕", "……也许", "我一定会"]
         for text in texts:
             acts = classify_speech_acts(text)
@@ -1199,6 +1288,7 @@ class TestTypeConsistency(unittest.TestCase):
     def test_fingerprint_dimensions_keys(self):
         """指纹维度键名一致"""
         from dialogue_fingerprint import generate_fingerprint
+
         dialogues = [{"text": "测试文本。"}]
         result = generate_fingerprint(dialogues, "测试")
         dims = result["dimensions"]
@@ -1209,6 +1299,7 @@ class TestTypeConsistency(unittest.TestCase):
     def test_phase_values(self):
         """时期值一致"""
         from constants import PHASE_ORDER
+
         # PHASE_ORDER 中每个值应唯一且为有效字符串
         self.assertEqual(len(PHASE_ORDER), len(set(PHASE_ORDER)), "PHASE_ORDER 有重复")
         for phase in PHASE_ORDER:
@@ -1218,17 +1309,19 @@ class TestTypeConsistency(unittest.TestCase):
     def test_annotated_line_fields(self):
         """标注行字段完整"""
         from context_annotator import annotate_voice_line
+
         line = {"label": "交谈1", "text": "你好"}
         result = annotate_voice_line(line, 0, default_phase="resurrected")
         required = {"id", "text", "source", "source_detail", "context"}
-        self.assertTrue(required.issubset(set(result.keys())),
-                        f"缺少字段: {required - set(result.keys())}")
+        self.assertTrue(required.issubset(set(result.keys())), f"缺少字段: {required - set(result.keys())}")
 
     def test_relationship_strength_range(self):
         """关系强度在 [0, 1] 范围"""
         from relationship_graph import compute_relationship_strength
+
         for _ in range(20):
             import random
+
             strength = compute_relationship_strength(
                 co_occurrence=random.randint(0, 100),
                 total_lines=100,
@@ -1241,6 +1334,7 @@ class TestTypeConsistency(unittest.TestCase):
     def test_catchphrase_analysis_structure(self):
         """口头禅分析结构"""
         from dialogue_fingerprint import analyze_catchphrases
+
         dialogues = [
             {"text": "我在。"},
             {"text": "我在，不要怕。"},
@@ -1259,6 +1353,7 @@ class TestCanonCheckerInvariants(unittest.TestCase):
     def test_misconception_ids_unique(self):
         """误解 ID 唯一"""
         from canon_checker import _load_builtin_misconceptions
+
         misconceptions = _load_builtin_misconceptions()
         ids = [m["id"] for m in misconceptions]
         self.assertEqual(len(ids), len(set(ids)), f"重复 ID: {[i for i in ids if ids.count(i) > 1]}")
@@ -1266,6 +1361,7 @@ class TestCanonCheckerInvariants(unittest.TestCase):
     def test_check_patterns_compile(self):
         """所有检查模式可编译"""
         from canon_checker import _load_builtin_misconceptions
+
         misconceptions = _load_builtin_misconceptions()
         for m in misconceptions:
             for cp in m.get("check_patterns", []):
@@ -1277,6 +1373,7 @@ class TestCanonCheckerInvariants(unittest.TestCase):
     def test_exclude_patterns_compile(self):
         """所有排除模式可编译"""
         from canon_checker import _load_builtin_misconceptions
+
         misconceptions = _load_builtin_misconceptions()
         for m in misconceptions:
             for ep in m.get("exclude_patterns", []):
@@ -1292,6 +1389,7 @@ class TestVersionManagerInvariants(unittest.TestCase):
     def test_normalize_idempotent(self):
         """规范化幂等：normalize(normalize(x)) == normalize(x)"""
         from version_manager import _normalize_version
+
         cases = ["v1", "v1.0", "1", "1.0", "v2.3", "2.3"]
         for v in cases:
             n1 = _normalize_version(v)
@@ -1301,6 +1399,7 @@ class TestVersionManagerInvariants(unittest.TestCase):
     def test_semver_total_order(self):
         """_SemVer 全序关系"""
         from version_manager import _SemVer
+
         versions = [_SemVer(i, j) for i in range(4) for j in range(4)]
         for a in versions:
             for b in versions:
@@ -1315,18 +1414,20 @@ class TestMathUtils(unittest.TestCase):
     def test_normal_cdf_symmetry(self):
         """标准正态 CDF 对称性：Φ(-z) = 1 - Φ(z)"""
         from temporal_slicer import _normal_cdf
+
         for z in [0.0, 0.5, 1.0, 1.96, 2.576]:
-            self.assertAlmostEqual(_normal_cdf(-z), 1.0 - _normal_cdf(z), places=5,
-                                   msg=f"对称性失败: z={z}")
+            self.assertAlmostEqual(_normal_cdf(-z), 1.0 - _normal_cdf(z), places=5, msg=f"对称性失败: z={z}")
 
     def test_normal_cdf_at_zero(self):
         """Φ(0) = 0.5"""
         from temporal_slicer import _normal_cdf
+
         self.assertAlmostEqual(_normal_cdf(0.0), 0.5, places=5)
 
     def test_normal_cdf_monotonic(self):
         """Φ(z) 单调递增"""
         from temporal_slicer import _normal_cdf
+
         prev = 0.0
         for z in [i * 0.1 for i in range(-50, 51)]:
             curr = _normal_cdf(z)

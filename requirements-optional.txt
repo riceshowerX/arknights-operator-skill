@@ -1,6 +1,8 @@
 # 可选依赖（用于增强功能）
-# 安装方式：pip install -r requirements-optional.txt
+# 安装方式：pip install -r requirements-optional.txt  或  pip install ".[full]"
 #
-# 当前无可选依赖。所有功能均使用 Python 3.10+ 标准库实现。
-# - 拼音映射已外置为 data/pinyin_map.json，无需 pypinyin
+# 运行期零必需第三方依赖：所有核心功能均使用 Python 3.10+ 标准库实现。
+# - pypinyin（可选）：当角色中文名不在 tools/_data/pinyin_map.json 中时，
+#   用作「中文名 → 拼音 slug」的兜底；不安装时会退化到哈希 slug（op-<sha1>）。
 # - HTTP 请求使用 urllib.request，无需 requests
+pypinyin>=0.51.0

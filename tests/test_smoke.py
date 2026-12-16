@@ -96,7 +96,7 @@ SAMPLE_OPERATOR_DATA = {
     ],
 }
 
-SAMPLE_WIKITEXT_SCRIPT = '''
+SAMPLE_WIKITEXT_SCRIPT = """
 {{剧情模拟器|文本数据=
 [HEADER(key="title_test")]
 [Blocker(a=1, r=0, g=0, b=0, fadetime=0, block=true)]
@@ -110,7 +110,7 @@ SAMPLE_WIKITEXT_SCRIPT = '''
 [name="特蕾西娅"]我们别无选择。
 [name="凯尔希"]你确定吗？
 }}
-'''
+"""
 
 SAMPLE_WIKITEXT_OLD = """
 ==罗德岛走廊==
@@ -125,28 +125,34 @@ class TestGameDataReader(unittest.TestCase):
 
     def test_slug_generation_known_name(self):
         from game_data_parser import to_slug
+
         self.assertEqual(to_slug("特蕾西娅"), "te-lei-xi-ya")
 
     def test_slug_generation_english(self):
         from game_data_parser import to_slug
+
         self.assertEqual(to_slug("Amiya"), "amiya")
 
     def test_slug_generation_single_char(self):
         from game_data_parser import to_slug
+
         self.assertEqual(to_slug("W"), "w")
 
     def test_clean_wikitext_removes_html_comments(self):
         from game_data_parser import clean_wikitext
+
         result = clean_wikitext("hello<!-- comment -->world")
         self.assertEqual(result, "helloworld")
 
     def test_clean_wikitext_removes_wiki_links(self):
         from game_data_parser import clean_wikitext
+
         result = clean_wikitext("[[罗德岛|罗德岛]]")
         self.assertEqual(result, "罗德岛")
 
     def test_parse_prts_operator_name(self):
         from game_data_parser import parse_prts_operator_name
+
         result = parse_prts_operator_name("阿米娅")
         self.assertEqual(result["slug"], "a-mi-ya")
         self.assertIn("prts.wiki", result["source_url"])
@@ -157,6 +163,7 @@ class TestStoryExtractor(unittest.TestCase):
 
     def test_extract_script_format_dialogues(self):
         from story_extractor import extract_dialogues
+
         results = extract_dialogues(SAMPLE_WIKITEXT_SCRIPT, "特蕾西娅")
         # 应该提取到特蕾西娅的对话
         target_lines = [r for r in results if r["is_target"]]
@@ -168,6 +175,7 @@ class TestStoryExtractor(unittest.TestCase):
 
     def test_extract_wikitext_format_dialogues(self):
         from story_extractor import extract_dialogues
+
         results = extract_dialogues(SAMPLE_WIKITEXT_OLD, "特蕾西娅")
         target_lines = [r for r in results if r["is_target"]]
         self.assertGreater(len(target_lines), 0)
@@ -177,6 +185,7 @@ class TestStoryExtractor(unittest.TestCase):
 
     def test_infer_phase_from_chapter(self):
         from story_extractor import infer_phase
+
         self.assertEqual(infer_phase("", "BB-ST-3 灵魂尽头/NBT"), "babel")
         self.assertEqual(infer_phase("", "第8章/怒号光明"), "babel")
         self.assertEqual(infer_phase("", "第14章/慈悲灯塔"), "resurrected")
@@ -186,6 +195,7 @@ class TestStoryExtractor(unittest.TestCase):
 
     def test_infer_phase_from_scene(self):
         from story_extractor import infer_phase
+
         self.assertEqual(infer_phase("巴别塔会议室", "unknown"), "babel")
         self.assertEqual(infer_phase("卡兹戴尔街道", "unknown"), "babel")
 
@@ -195,6 +205,7 @@ class TestContextAnnotator(unittest.TestCase):
 
     def test_annotate_voice_line_with_default_phase(self):
         from context_annotator import annotate_voice_line
+
         line = {"label": "交谈1", "text": "我会陪在阿米娅身边。"}
         result = annotate_voice_line(line, 0, default_phase="resurrected")
         self.assertEqual(result["context"]["phase"], "resurrected")
@@ -203,6 +214,7 @@ class TestContextAnnotator(unittest.TestCase):
 
     def test_annotate_voice_line_phase_from_content(self):
         from context_annotator import annotate_voice_line
+
         line = {"label": "交谈1", "text": "在巴别塔的时候......"}
         result = annotate_voice_line(line, 0, default_phase="resurrected")
         # "巴别塔" 关键词应覆盖默认时期
@@ -210,12 +222,14 @@ class TestContextAnnotator(unittest.TestCase):
 
     def test_annotate_voice_line_interlocutor(self):
         from context_annotator import annotate_voice_line
+
         line = {"label": "信赖触摸", "text": "......"}
         result = annotate_voice_line(line, 0)
         self.assertEqual(result["context"]["interlocutor"], "博士")
 
     def test_annotate_story_line(self):
         from context_annotator import annotate_story_line
+
         line = SAMPLE_STORY_DIALOGUES[0]
         result = annotate_story_line(line, 0)
         self.assertEqual(result["source"], "story")
@@ -224,13 +238,15 @@ class TestContextAnnotator(unittest.TestCase):
 
     def test_operator_default_phase(self):
         from constants import OPERATOR_DEFAULT_PHASE
+
         self.assertEqual(OPERATOR_DEFAULT_PHASE.get("魔王"), "resurrected")
-        self.assertEqual(OPERATOR_DEFAULT_PHASE.get("W"), "early")
+        # W 在 PRTS 分类中属于「巴别塔的干员」（与 phase_inferrer 自动推断一致）
+        self.assertEqual(OPERATOR_DEFAULT_PHASE.get("W"), "babel")
 
     def test_build_context_json(self):
         from context_annotator import build_context_json, load_timeline
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False,
-                                         encoding='utf-8') as f:
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False, encoding="utf-8") as f:
             f.write(SAMPLE_KNOWLEDGE_MD)
             f.flush()
             timeline = load_timeline(f.name)
@@ -250,6 +266,7 @@ class TestDialogueFingerprint(unittest.TestCase):
 
     def test_analyze_sentence_length(self):
         from dialogue_fingerprint import analyze_sentence_length_distribution
+
         dialogues = [{"text": "......我在。"}, {"text": "我从不后悔曾经的选择。"}]
         result = analyze_sentence_length_distribution(dialogues)
         self.assertIn("type", result)
@@ -258,6 +275,7 @@ class TestDialogueFingerprint(unittest.TestCase):
 
     def test_analyze_pause_markers(self):
         from dialogue_fingerprint import analyze_pause_markers
+
         dialogues = [{"text": "......我在。"}, {"text": "你好。"}]
         result = analyze_pause_markers(dialogues)
         self.assertIn("ellipsis_pct", result)
@@ -265,12 +283,14 @@ class TestDialogueFingerprint(unittest.TestCase):
 
     def test_analyze_address_pattern(self):
         from dialogue_fingerprint import analyze_address_pattern
+
         dialogues = [{"text": "博士，你愿意和我一起吗？"}, {"text": "阿米娅看上去还是这么瘦弱。"}]
         result = analyze_address_pattern(dialogues)
         self.assertIn("pattern", result)
 
     def test_generate_fingerprint(self):
         from dialogue_fingerprint import generate_fingerprint
+
         dialogues = [{"label": "交谈1", "text": "......我在。"}]
         result = generate_fingerprint(dialogues, "特蕾西娅")
         self.assertIn("dimensions", result)
@@ -282,6 +302,7 @@ class TestRelationshipGraph(unittest.TestCase):
 
     def test_extract_entities(self):
         from relationship_graph import extract_entities
+
         text = "特蕾西娅与特雷西斯在卡兹戴尔作战"
         found = extract_entities(text)
         self.assertIn("特蕾西娅", found)
@@ -289,6 +310,7 @@ class TestRelationshipGraph(unittest.TestCase):
 
     def test_negation_context_detection(self):
         from relationship_graph import _find_relevant_segments
+
         # "没有背叛" 不应被提取为 betrayal 关系
         text = "特蕾西娅没有背叛我们。特雷西斯也在场。"
         segments = _find_relevant_segments(text, "特蕾西娅", "特雷西斯")
@@ -297,6 +319,7 @@ class TestRelationshipGraph(unittest.TestCase):
 
     def test_normalize_name(self):
         from relationship_graph import normalize_name
+
         self.assertEqual(normalize_name("Theresa"), "特蕾西娅")
         self.assertEqual(normalize_name("Amiya"), "阿米娅")
 
@@ -304,6 +327,7 @@ class TestRelationshipGraph(unittest.TestCase):
         # PHASE_ORDER 是 compute_relation_trajectories 的局部变量，
         # 验证时期排序是否正确——确保 early < babel < resurrected
         from relationship_graph import compute_relation_trajectories
+
         # 用空数据调用不崩溃即可
         result = compute_relation_trajectories({}, {})
         self.assertIsInstance(result, list)
@@ -314,30 +338,35 @@ class TestSpeechActAnalyzer(unittest.TestCase):
 
     def test_invite_detection(self):
         from speech_act_analyzer import classify_speech_acts
+
         acts = classify_speech_acts("你愿意和我一起吗？")
         act_types = [a["type"] for a in acts]
         self.assertIn("invite", act_types)
 
     def test_evade_detection(self):
         from speech_act_analyzer import classify_speech_acts
+
         acts = classify_speech_acts("也许吧…………")
         act_types = [a["type"] for a in acts]
         self.assertIn("evade", act_types)
 
     def test_commit_detection(self):
         from speech_act_analyzer import classify_speech_acts
+
         acts = classify_speech_acts("我一定会保护你们。")
         act_types = [a["type"] for a in acts]
         self.assertIn("commit", act_types)
 
     def test_affirm_presence_detection(self):
         from speech_act_analyzer import classify_speech_acts
+
         acts = classify_speech_acts("我在")
         act_types = [a["type"] for a in acts]
         self.assertIn("presence", act_types)
 
     def test_act_type_labels_consistency(self):
         from speech_act_analyzer import ACT_TYPE_LABELS, SPEECH_ACT_RULES
+
         # 确保所有规则中引用的行为类型都在 ACT_TYPE_LABELS 中
         for rule in SPEECH_ACT_RULES:
             act_type = rule[1]
@@ -350,6 +379,7 @@ class TestTemporalSlicer(unittest.TestCase):
     def test_import_act_type_labels(self):
         from speech_act_analyzer import ACT_TYPE_LABELS as SOURCE_LABELS
         from temporal_slicer import ACT_TYPE_LABELS
+
         self.assertEqual(ACT_TYPE_LABELS, SOURCE_LABELS)
 
 
@@ -358,8 +388,8 @@ class TestPersonaValidator(unittest.TestCase):
 
     def test_parse_persona(self):
         from persona_validator import parse_persona
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False,
-                                         encoding='utf-8') as f:
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False, encoding="utf-8") as f:
             f.write("""# Test — Persona
 
 ## Layer 0：核心性格（最高优先级）
@@ -394,6 +424,7 @@ class TestPersonaValidator(unittest.TestCase):
 
     def test_is_likely_dialogue(self):
         from persona_validator import _is_likely_dialogue
+
         self.assertTrue(_is_likely_dialogue("「我会记住你们每一个人」"))
         self.assertTrue(_is_likely_dialogue("......我在。"))
         self.assertFalse(_is_likely_dialogue("泰拉历898年，特蕾西娅即位为萨卡兹魔王"))
@@ -404,10 +435,12 @@ class TestCanonChecker(unittest.TestCase):
 
     def test_builtin_misconceptions_loaded(self):
         from canon_checker import BUILTIN_MISCONCEPTIONS
+
         self.assertGreater(len(BUILTIN_MISCONCEPTIONS), 0)
 
     def test_misconception_patterns(self):
         from canon_checker import BUILTIN_MISCONCEPTIONS
+
         m001 = next(m for m in BUILTIN_MISCONCEPTIONS if m["id"] == "M001")
         # M001 是关于特蕾西娅≠维多利亚统治者的误解
         self.assertIn("维多利亚", m001["wrong"])
@@ -418,6 +451,7 @@ class TestVersionManager(unittest.TestCase):
 
     def test_normalize_version(self):
         from version_manager import _normalize_version
+
         self.assertEqual(_normalize_version("v1"), "v1.0")
         self.assertEqual(_normalize_version("v1.0"), "v1.0")
         self.assertEqual(_normalize_version("1.0"), "v1.0")
@@ -425,6 +459,7 @@ class TestVersionManager(unittest.TestCase):
 
     def test_get_next_version_empty(self):
         from version_manager import _get_next_version
+
         with tempfile.TemporaryDirectory() as tmpdir:
             result = _get_next_version(Path(tmpdir))
             self.assertEqual(result, "v1.0")
@@ -435,6 +470,7 @@ class TestSkillWriter(unittest.TestCase):
 
     def test_list_skills(self):
         from skill_writer import create_default_skill, list_skills
+
         with tempfile.TemporaryDirectory() as tmpdir:
             create_default_skill("list-op", "列表角色", "List Operator", base_dir=tmpdir)
             result = list_skills(base_dir=tmpdir)
@@ -446,6 +482,7 @@ class TestSkillWriter(unittest.TestCase):
 
     def test_create_default_skill_dry_run(self):
         from skill_writer import create_default_skill
+
         with tempfile.TemporaryDirectory() as tmpdir:
             result = create_default_skill("test-op", "测试角色", "Test Operator", base_dir=tmpdir)
             self.assertIn("slug", result)
@@ -458,34 +495,40 @@ class TestPhaseInferrer(unittest.TestCase):
 
     def test_infer_from_content_pattern(self):
         from phase_inferrer import infer_phase_from_content
+
         result = infer_phase_from_content("魔王在卡兹戴尔归来")
         self.assertIsNotNone(result)
         self.assertEqual(result.phase, "babel")
 
     def test_infer_from_content_keyword(self):
         from phase_inferrer import infer_phase_from_content
+
         result = infer_phase_from_content("在巴别塔的时候......")
         self.assertIsNotNone(result)
         self.assertEqual(result.phase, "babel")
 
     def test_infer_from_content_no_match(self):
         from phase_inferrer import infer_phase_from_content
+
         result = infer_phase_from_content("你好。")
         self.assertIsNone(result)
 
     def test_infer_from_chapter_code(self):
         from phase_inferrer import infer_phase_from_chapter_code
+
         result = infer_phase_from_chapter_code("BB-ST-3 灵魂尽头/NBT")
         self.assertIsNotNone(result)
         self.assertEqual(result.phase, "babel")
 
     def test_infer_from_chapter_code_unknown(self):
         from phase_inferrer import infer_phase_from_chapter_code
+
         result = infer_phase_from_chapter_code("UNKNOWN-ST-1 测试/NBT")
         self.assertIsNone(result)
 
     def test_infer_from_content_cluster(self):
         from phase_inferrer import infer_phase_from_content_cluster
+
         texts = [
             "巴别塔的日子......",
             "特蕾西娅是一个好人",
@@ -498,11 +541,13 @@ class TestPhaseInferrer(unittest.TestCase):
 
     def test_infer_from_content_cluster_empty(self):
         from phase_inferrer import infer_phase_from_content_cluster
+
         result = infer_phase_from_content_cluster(["你好。", "谢谢。"])
         self.assertIsNone(result)
 
     def test_inference_result_to_dict(self):
         from phase_inferrer import PhaseInferenceResult
+
         r = PhaseInferenceResult("babel", "test", "high")
         d = r.to_dict()
         self.assertEqual(d["phase"], "babel")
@@ -511,6 +556,7 @@ class TestPhaseInferrer(unittest.TestCase):
 
     def test_generate_inference_report(self):
         from phase_inferrer import generate_inference_report
+
         results = [
             {"phase": "babel", "source": "content", "confidence": "high"},
             {"phase": "unknown", "source": "none", "confidence": "low"},
@@ -523,12 +569,14 @@ class TestPhaseInferrer(unittest.TestCase):
 
     def test_faction_category_phase_mapping(self):
         from phase_inferrer import FACTION_CATEGORY_PHASE
+
         self.assertIn("属于巴别塔的干员", FACTION_CATEGORY_PHASE)
         self.assertIn("属于罗德岛的干员", FACTION_CATEGORY_PHASE)
         self.assertEqual(FACTION_CATEGORY_PHASE["属于巴别塔的干员"], "babel")
 
     def test_unified_infer_entry(self):
         from phase_inferrer import infer_phase
+
         # Content match
         result = infer_phase("在巴别塔的时候")
         self.assertEqual(result.phase, "babel")
@@ -539,6 +587,7 @@ class TestPhaseInferrer(unittest.TestCase):
 
     def test_cluster_fallback_in_unified_infer(self):
         from phase_inferrer import infer_phase
+
         # Single line unknown, but with all_texts for cluster
         result = infer_phase(
             "这些萨卡兹都很坚强",
@@ -558,8 +607,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         from speech_act_analyzer import classify_speech_acts
 
         # 1. 构建 context.json
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False,
-                                         encoding='utf-8') as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False, encoding="utf-8") as f:
             f.write(SAMPLE_KNOWLEDGE_MD)
             f.flush()
             timeline = load_timeline(f.name)
@@ -569,8 +617,7 @@ class TestEndToEndPipeline(unittest.TestCase):
         self.assertGreater(len(context["annotated_lines"]), 0)
 
         # 2. 生成指纹
-        voice_lines = [{"label": line.get("label", ""), "text": line["text"]}
-                       for line in SAMPLE_VOICE_LINES]
+        voice_lines = [{"label": line.get("label", ""), "text": line["text"]} for line in SAMPLE_VOICE_LINES]
         fingerprint = generate_fingerprint(voice_lines, "魔王")
         self.assertIn("dimensions", fingerprint)
 
@@ -601,6 +648,7 @@ class TestPipelineFileIO(unittest.TestCase):
                     all_acts.extend(a["type"] for a in acts if isinstance(a, dict))
 
             from collections import Counter
+
             act_counts = Counter(all_acts)
             profile = {
                 "total_acts": len(all_acts),
@@ -645,8 +693,7 @@ class TestPipelineFileIO(unittest.TestCase):
             # fingerprint 数据应包含可被 temporal_slicer 使用的维度
             dim_keys = set(loaded["dimensions"].keys())
             expected_dims = {"1_sentence_length", "2_pause_markers", "3_self_reference"}
-            self.assertTrue(expected_dims.issubset(dim_keys),
-                            f"缺少预期维度: {expected_dims - dim_keys}")
+            self.assertTrue(expected_dims.issubset(dim_keys), f"缺少预期维度: {expected_dims - dim_keys}")
 
     def test_operator_data_complete_products(self):
         """验证特蕾西娅的完整产物文件存在且可解析"""
@@ -694,36 +741,42 @@ class TestGameDataParserCore(unittest.TestCase):
     def test_detect_page_type_operator_charinfo(self):
         """测试干员页面类型识别 - Charinfo 模板"""
         from game_data_parser import _detect_page_type
+
         wikitext = "{{Charinfo\n|name=阿米娅\n|职业=术师\n}}"
         self.assertEqual(_detect_page_type(wikitext), "operator")
 
     def test_detect_page_type_operator_charinfov2(self):
         """测试干员页面类型识别 - CharinfoV2 模板"""
         from game_data_parser import _detect_page_type
+
         wikitext = "{{CharinfoV2\n|name=阿米娅\n|职业=术师\n}}"
         self.assertEqual(_detect_page_type(wikitext), "operator")
 
     def test_detect_page_type_operator_fallback(self):
         """测试干员页面类型识别 - fallback 检测"""
         from game_data_parser import _detect_page_type
+
         wikitext = "== 干员档案 ==\n一些内容"
         self.assertEqual(_detect_page_type(wikitext), "operator")
 
     def test_detect_page_type_enemy(self):
         """测试敌人页面类型识别"""
         from game_data_parser import _detect_page_type
+
         wikitext = "{{敌人信息/header\n|名称=整合运动士兵\n}}"
         self.assertEqual(_detect_page_type(wikitext), "enemy")
 
     def test_detect_page_type_unknown(self):
         """测试未知页面类型"""
         from game_data_parser import _detect_page_type
+
         wikitext = "一些普通内容"
         self.assertEqual(_detect_page_type(wikitext), "unknown")
 
     def test_extract_template_body_simple(self):
         """测试简单模板提取"""
         from game_data_parser import _extract_template_body
+
         wikitext = "{{Charinfo\n|name=阿米娅\n|class=术师\n}}\n其他内容"
         result = _extract_template_body(wikitext, "Charinfo")
         self.assertIsNotNone(result)
@@ -732,6 +785,7 @@ class TestGameDataParserCore(unittest.TestCase):
     def test_extract_template_body_not_found(self):
         """测试模板不存在时返回 None"""
         from game_data_parser import _extract_template_body
+
         wikitext = "一些普通内容"
         result = _extract_template_body(wikitext, "Charinfo")
         self.assertIsNone(result)
@@ -739,6 +793,7 @@ class TestGameDataParserCore(unittest.TestCase):
     def test_extract_template_body_depth_limit(self):
         """测试模板深度限制防止恶意嵌套"""
         from game_data_parser import _extract_template_body
+
         # 构造深度超过 50 的嵌套模板
         wikitext = "{{" * 60 + "Charinfo" + "}}" * 60
         _extract_template_body(wikitext, "Charinfo")
@@ -752,6 +807,7 @@ class TestDialogueFingerprintCore(unittest.TestCase):
     def test_collect_all_metrics_single_pass(self):
         """测试单次遍历收集器"""
         from dialogue_fingerprint import _collect_all_metrics
+
         dialogues = [
             {"label": "test1", "text": "我会保护大家的。"},
             {"label": "test2", "text": "……我不确定。"},
@@ -765,6 +821,7 @@ class TestDialogueFingerprintCore(unittest.TestCase):
     def test_generate_fingerprint_empty(self):
         """测试空对话列表"""
         from dialogue_fingerprint import generate_fingerprint
+
         result = generate_fingerprint([], "test")
         self.assertEqual(result["dialogue_count"], 0)
         self.assertIn("dimensions", result)
@@ -772,6 +829,7 @@ class TestDialogueFingerprintCore(unittest.TestCase):
     def test_generate_fingerprint_with_data(self):
         """测试有数据的指纹生成"""
         from dialogue_fingerprint import generate_fingerprint
+
         dialogues = [
             {"label": "test1", "text": "我会保护大家的。"},
             {"label": "test2", "text": "……我不确定。"},
@@ -788,6 +846,7 @@ class TestSharedUtilsCore(unittest.TestCase):
     def test_atomic_write_json(self):
         """测试原子写入 JSON"""
         from shared_utils import atomic_write_json
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "test.json"
             data = {"key": "value", "number": 42}
@@ -799,6 +858,7 @@ class TestSharedUtilsCore(unittest.TestCase):
     def test_atomic_write_json_nested_dir(self):
         """测试原子写入到不存在的目录"""
         from shared_utils import atomic_write_json
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "subdir" / "test.json"
             data = {"key": "value"}
@@ -808,6 +868,7 @@ class TestSharedUtilsCore(unittest.TestCase):
     def test_load_json_safe_exists(self):
         """测试安全加载存在的 JSON 文件"""
         from shared_utils import load_json_safe
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "test.json"
             filepath.write_text('{"key": "value"}', encoding="utf-8")
@@ -817,12 +878,14 @@ class TestSharedUtilsCore(unittest.TestCase):
     def test_load_json_safe_not_exists(self):
         """测试安全加载不存在的文件"""
         from shared_utils import load_json_safe
+
         result = load_json_safe("/nonexistent/path.json")
         self.assertIsNone(result)
 
     def test_load_json_safe_invalid(self):
         """测试安全加载无效 JSON"""
         from shared_utils import load_json_safe
+
         with tempfile.TemporaryDirectory() as tmpdir:
             filepath = Path(tmpdir) / "test.json"
             filepath.write_text("not valid json", encoding="utf-8")
@@ -836,6 +899,7 @@ class TestAhoCorasickMatcher(unittest.TestCase):
     def test_basic_matching(self):
         """测试基本匹配功能"""
         from relationship_graph import AhoCorasickMatcher
+
         matcher = AhoCorasickMatcher()
         matcher.add_pattern("阿米娅", "阿米娅")
         matcher.add_pattern("博士", "博士")
@@ -849,6 +913,7 @@ class TestAhoCorasickMatcher(unittest.TestCase):
     def test_empty_patterns(self):
         """测试空模式列表"""
         from relationship_graph import AhoCorasickMatcher
+
         matcher = AhoCorasickMatcher()
         matcher.build()
         matches = matcher.search("一些文本")
@@ -857,6 +922,7 @@ class TestAhoCorasickMatcher(unittest.TestCase):
     def test_no_matches(self):
         """测试无匹配情况"""
         from relationship_graph import AhoCorasickMatcher
+
         matcher = AhoCorasickMatcher()
         matcher.add_pattern("阿米娅", "阿米娅")
         matcher.add_pattern("博士", "博士")
@@ -871,6 +937,7 @@ class TestSpeechActMergedTypes(unittest.TestCase):
     def test_presence_type(self):
         """测试 presence 类型（原 affirm_presence）"""
         from speech_act_analyzer import classify_speech_acts
+
         results = classify_speech_acts("我在")
         self.assertTrue(len(results) > 0)
         self.assertEqual(results[0]["type"], "presence")
@@ -878,6 +945,7 @@ class TestSpeechActMergedTypes(unittest.TestCase):
     def test_comfort_type(self):
         """测试 comfort 类型（原 console/soothe）"""
         from speech_act_analyzer import classify_speech_acts
+
         results = classify_speech_acts("别怕，没事的")
         self.assertTrue(len(results) > 0)
         self.assertEqual(results[0]["type"], "comfort")
@@ -885,6 +953,7 @@ class TestSpeechActMergedTypes(unittest.TestCase):
     def test_act_type_labels_count(self):
         """测试行为类型标签数量"""
         from speech_act_analyzer import ACT_TYPE_LABELS
+
         # 合并后应该有 7 种类型
         self.assertEqual(len(ACT_TYPE_LABELS), 7)
 
@@ -895,6 +964,7 @@ class TestDialogueFingerprintV2(unittest.TestCase):
     def test_catchphrase_detection(self):
         """测试维度8：口头禅/高频短语检测"""
         from dialogue_fingerprint import analyze_catchphrases
+
         dialogues = [
             {"text": "我在，一直都在。"},
             {"text": "我在，不要怕。"},
@@ -912,6 +982,7 @@ class TestDialogueFingerprintV2(unittest.TestCase):
     def test_emotion_lexicon_weights(self):
         """测试情感词典带权重"""
         from dialogue_fingerprint import EMOTION_LEXICON
+
         # 检查情感词典格式：list[tuple[str, float]]
         for _emotion, words in EMOTION_LEXICON.items():
             self.assertIsInstance(words, list)
@@ -924,6 +995,7 @@ class TestDialogueFingerprintV2(unittest.TestCase):
     def test_sentence_length_statistical_distribution(self):
         """测试句式长度使用统计分布"""
         from dialogue_fingerprint import analyze_sentence_length_distribution
+
         dialogues = [
             {"text": "我在。"},
             {"text": "我会陪在你身边，直到最后。"},
@@ -943,6 +1015,7 @@ class TestDialogueFingerprintV2(unittest.TestCase):
     def test_metaphor_dark_metaphor(self):
         """测试暗喻检测"""
         from dialogue_fingerprint import analyze_rhetoric_patterns
+
         dialogues = [
             {"text": "你是光，照亮了我们。"},
             {"text": "她化作了星辰。"},
@@ -959,15 +1032,18 @@ class TestRelationshipGraphV2(unittest.TestCase):
     def test_compute_relationship_strength(self):
         """测试关系强度量化"""
         from relationship_graph import compute_relationship_strength
+
         # 高共现 + 高情感密度 + 高对话比例 → 高强度
         strong = compute_relationship_strength(
-            co_occurrence=50, total_lines=100,
+            co_occurrence=50,
+            total_lines=100,
             sentiment_words=["温柔", "信任", "陪伴"],
             dialogue_count=30,
         )
         # 低共现 + 低情感 → 低强度
         weak = compute_relationship_strength(
-            co_occurrence=3, total_lines=100,
+            co_occurrence=3,
+            total_lines=100,
             sentiment_words=[],
             dialogue_count=1,
         )
@@ -978,6 +1054,7 @@ class TestRelationshipGraphV2(unittest.TestCase):
     def test_detect_relationship_evolution(self):
         """测试关系演变追踪"""
         from relationship_graph import detect_relationship_evolution
+
         phase_graphs = {
             "early": {
                 "nodes": [{"name": "特蕾西娅"}, {"name": "阿米娅"}],
@@ -1006,6 +1083,7 @@ class TestSpeechActAnalyzerV2(unittest.TestCase):
     def test_classify_with_context(self):
         """测试上下文感知分类"""
         from speech_act_analyzer import classify_with_context
+
         lines = [
             {"text": "你为什么要离开？", "speaker": "博士"},
             {"text": "……", "speaker": "特蕾西娅"},
@@ -1020,6 +1098,7 @@ class TestSpeechActAnalyzerV2(unittest.TestCase):
     def test_detect_behavior_chains(self):
         """测试行为链检测"""
         from speech_act_analyzer import detect_behavior_chains
+
         # 模拟 annotated_lines 格式
         lines = [
             {"text": "你为什么要离开？", "speech_acts": [{"type": "question", "confidence": 0.9}]},
@@ -1046,6 +1125,7 @@ class TestTemporalSlicerV2(unittest.TestCase):
     def test_compare_metrics_small_sample(self):
         """测试小样本警告"""
         from temporal_slicer import compare_metrics_v2
+
         baseline = {"line_count": 3, "ellipsis_pct": 40.0, "avg_sentence_length": 8.0}
         comparison = {"line_count": 2, "ellipsis_pct": 60.0, "avg_sentence_length": 12.0}
         diffs = compare_metrics_v2(baseline, comparison)
@@ -1056,14 +1136,13 @@ class TestTemporalSlicerV2(unittest.TestCase):
     def test_detect_emotion_arc(self):
         """测试情感弧线检测"""
         from temporal_slicer import detect_emotion_arc
+
         slice_metrics = {
             "early": {"ellipsis_pct": 20, "negation_pct": 10},
             "babel": {"ellipsis_pct": 40, "negation_pct": 30},
             "resurrected": {"ellipsis_pct": 15, "negation_pct": 5},
         }
-        timeline = [
-            {"id": "early"}, {"id": "babel"}, {"id": "resurrected"}
-        ]
+        timeline = [{"id": "early"}, {"id": "babel"}, {"id": "resurrected"}]
         result = detect_emotion_arc(slice_metrics, timeline)
         self.assertIn("arc", result)
         self.assertIn("trajectory", result)
@@ -1075,6 +1154,7 @@ class TestPhaseInferrerV2(unittest.TestCase):
     def test_infer_phase_ensemble(self):
         """测试多证据融合推断"""
         from phase_inferrer import infer_phase_ensemble
+
         # 多个证据指向 babel
         result = infer_phase_ensemble(
             text="巴别塔的旗帜在风中飘扬，特蕾西娅站在舰桥上",
@@ -1089,6 +1169,7 @@ class TestPhaseInferrerV2(unittest.TestCase):
     def test_infer_phase_ensemble_conflict(self):
         """测试冲突证据下的融合"""
         from phase_inferrer import infer_phase_ensemble
+
         # 内容指向 babel，章节指向 resurrected
         result = infer_phase_ensemble(
             text="巴别塔的旗帜在风中飘扬",
@@ -1105,6 +1186,7 @@ class TestContextAnnotatorV2(unittest.TestCase):
     def test_classify_situation_multi_signal(self):
         """测试多信号场景分类"""
         from context_annotator import classify_situation_v2
+
         # 标题 + 内容 + 对象 多信号
         result = classify_situation_v2(
             title="战斗开始",
@@ -1117,6 +1199,7 @@ class TestContextAnnotatorV2(unittest.TestCase):
     def test_infer_interlocutor_from_content(self):
         """测试从内容推断对话对象"""
         from context_annotator import infer_interlocutor_from_content
+
         result = infer_interlocutor_from_content(
             "博士，你来了。我等你很久了。",
             known_characters=["博士", "阿米娅", "凯尔希"],
@@ -1126,6 +1209,7 @@ class TestContextAnnotatorV2(unittest.TestCase):
     def test_infer_interlocutor_none(self):
         """测试无法推断对话对象"""
         from context_annotator import infer_interlocutor_from_content
+
         result = infer_interlocutor_from_content(
             "今天天气真好。",
             known_characters=["博士", "阿米娅"],
@@ -1139,6 +1223,7 @@ class TestStoryExtractorV2(unittest.TestCase):
     def test_normalize_speaker_name(self):
         """测试说话者名称标准化"""
         from story_extractor import normalize_speaker_name
+
         # 括号注释去除
         self.assertEqual(normalize_speaker_name("特蕾西娅(幼年)", "特蕾西娅"), "特蕾西娅")
         self.assertEqual(normalize_speaker_name("特蕾西娅（魔王）", "特蕾西娅"), "特蕾西娅")
@@ -1148,6 +1233,7 @@ class TestStoryExtractorV2(unittest.TestCase):
     def test_extract_emotion_from_stage_direction(self):
         """测试从舞台指示提取情感"""
         from story_extractor import extract_emotion_from_stage_direction
+
         # 函数接受 list[str] 参数
         self.assertEqual(extract_emotion_from_stage_direction(["目光柔和"]), "温柔")
         self.assertEqual(extract_emotion_from_stage_direction(["她微笑着"]), "温柔")
@@ -1162,6 +1248,7 @@ class TestCanonCheckerV2(unittest.TestCase):
     def test_external_misconceptions_loading(self):
         """测试外部误解库加载"""
         from canon_checker import _load_builtin_misconceptions
+
         # 应该能加载 data/misconceptions.json
         result = _load_builtin_misconceptions()
         self.assertIsInstance(result, list)
@@ -1175,6 +1262,7 @@ class TestCanonCheckerV2(unittest.TestCase):
     def test_check_character_consistency(self):
         """测试角色一致性检查"""
         from canon_checker import check_character_consistency
+
         persona = {
             "layer0_core": "从不使用感叹号，说话平静",
             "layer5_taboos": ["不使用感叹号"],
@@ -1190,6 +1278,7 @@ class TestPersonaValidatorV2(unittest.TestCase):
     def test_validate_style_consistency(self):
         """测试风格一致性验证"""
         from persona_validator import validate_style_consistency
+
         # 函数签名：validate_style_consistency(dialogues: list[str], fingerprint: dict)
         dialogues = [
             "我在。",
@@ -1214,6 +1303,7 @@ class TestDataInjector(unittest.TestCase):
     def test_format_fingerprint(self):
         """测试对话指纹格式化"""
         from data_injector import format_fingerprint
+
         data = {
             "sentence_length": {"type": "简短", "median": 6, "p25": 3, "p75": 10, "cv": 0.5, "rhythm": "稳定"},
             "pause_markers": {"ellipsis_pct": 42.0, "exclamation_pct": 5.0, "question_pct": 8.0},
@@ -1229,6 +1319,7 @@ class TestDataInjector(unittest.TestCase):
     def test_format_relationships(self):
         """测试关系图谱格式化"""
         from data_injector import format_relationships
+
         data = {
             "relations": [
                 {"target": "阿米娅", "type": "mentor", "strength": 0.85, "evidence_count": 20},

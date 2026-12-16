@@ -126,10 +126,7 @@ class TfidfBackend:
                 df[token] += 1
 
         n_docs = max(len(corpus), 1)
-        self._idf = {
-            token: math.log((1 + n_docs) / (1 + df_count)) + 1
-            for token, df_count in df.items()
-        }
+        self._idf = {token: math.log((1 + n_docs) / (1 + df_count)) + 1 for token, df_count in df.items()}
 
         # 预计算所有文档向量
         self._doc_vectors = []
@@ -144,10 +141,7 @@ class TfidfBackend:
             return {}
         tf = Counter(tokens)
         total = len(tokens)
-        return {
-            token: (count / total) * self._idf.get(token, 1.0)
-            for token, count in tf.items()
-        }
+        return {token: (count / total) * self._idf.get(token, 1.0) for token, count in tf.items()}
 
     def embed(self, text: str) -> list[float]:
         """将文本编码为 TF-IDF 向量（稀疏字典转密集列表）"""
@@ -209,10 +203,7 @@ class SemanticMatcher:
         """
         if not self._fitted:
             raise RuntimeError("需先调用 fit() 训练")
-        scores = [
-            (doc, self.backend.similarity(query, doc))
-            for doc in self._corpus
-        ]
+        scores = [(doc, self.backend.similarity(query, doc)) for doc in self._corpus]
         scores.sort(key=lambda x: x[1], reverse=True)
         return scores[:top_k]
 
@@ -253,9 +244,7 @@ class SemanticMatcher:
 
         return clusters
 
-    def find_semantic_duplicates(
-        self, threshold: float = 0.85
-    ) -> list[tuple[str, str, float]]:
+    def find_semantic_duplicates(self, threshold: float = 0.85) -> list[tuple[str, str, float]]:
         """发现语义重复文档
 
         Args:
@@ -304,9 +293,7 @@ def expand_keyword(keyword: str) -> list[str]:
     return [keyword]
 
 
-def semantic_keyword_match(
-    text: str, keywords: list[str], matcher: SemanticMatcher | None = None
-) -> dict[str, float]:
+def semantic_keyword_match(text: str, keywords: list[str], matcher: SemanticMatcher | None = None) -> dict[str, float]:
     """语义关键词匹配（增强版）
 
     对每个关键词，既做精确匹配，又通过语义相似度做模糊匹配。

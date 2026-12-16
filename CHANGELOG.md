@@ -6,6 +6,114 @@
 
 ---
 
+## [3.7.0] — 2026-12-16
+
+主题：**不再把「猜出来的时期」当成「读出来的时期」**。上一版能跑通全链路，但阶段标签与它的置信度
+没有进入下游决策：W 的 38 条语音被整体压成 `early`，时序工具照样拿它和 8 条 `babel` 台词做差分。
+本版把证据分层、把置信度写进产物、让下游拒绝不合格的切片。
+
+### Changed
+- **时期标记分层**（`constants.py`）：`PHASE_STRONG_MARKERS` 只收时期专有名词
+  （early: 切尔诺伯格/塔露拉/整合运动；babel: 巴别塔/特蕾西娅/特雷西斯/王旗/摄政王/和平协议/卡兹戴尔内战；
+  resurrected: 伦蒂尼姆/飞空艇/黑冠/赦罪师/飞地），`PHASE_WEAK_MARKERS` 收全时期通用词
+  （佣兵、矿石病、天灾、撤退、行动…）。`CLUSTER_KEYWORDS` 保留为两者并集，旧下游不受影响。
+- **语料级聚类不再冒充行级结论**（`phase_inferrer`）：`infer_phase_from_content_cluster` 改为强标记 ×2、
+  弱标记 ×1，且**至少命中一个强标记**才给结论；只有通用词时返回 `None`。
+  `infer_phase_from_operator_categories` 对无阵营干员返回 `unknown`，不再硬编码 `early`。
+- **`infer_phase_ensemble` 接入生产**：新增 `operator_default`（先验，权重 1.5）与 `strong_marker`（证据，权重 2.5）两层；
+  旧版 `operator_category` 只定义权重从未投票。先验来源不计入「证据权重」，行内证据为 0 时置信度一律 `low`
+  （"这是归属，不是证据"）；证据权重 ≥3 且占比 ≥0.5 记 `high`，≥2 记 `medium`。
+- **产物新增字段**：每行 `context.phase_source` / `context.phase_confidence`；`stats` 新增
+  `phase_confidence_distribution`、`phase_source_distribution`、`phase_low_confidence_ratio`。
+  剧情行若元数据带时期，置信度记 `high`（`剧情元数据(story_extractor)`），缺失时走同一套 ensemble。
+
+### Fixed
+- **W 的阶段结论**：`phase_distribution` 由 `{'early': 38}`（伪行级分期）变为 `{'babel': 38}`，
+  且 `phase_confidence_distribution={'low': 38}`、`phase_low_confidence_ratio=1.0`——
+  如实标注「归属到干员默认时期」，而不是给每条台词编一个时期。
+- **时序伪对比**（`temporal_slicer`）：新增 `temporal_rule_eligibility` 与 `MAX_LOW_CONFIDENCE_RATIO=0.5`；
+  参与对比的切片低置信占比过半即跳过，`rules_skipped` 写明原因。W 从「5 条早期↔复活的规则」
+  变为「0 条 + 原因」：单切片且 `低置信时期占比 100% > 50%`。
+- **`--interactive` 覆盖面**：改为按 `phase_confidence` 筛 `low`/`unknown`，语音行与剧情行都包含；
+  支持输入中文时期名；复核后重建 `inference_results`，`inference_report` 不会仍报旧计数。
+- **`relationship_graph.json`** 新增 `summary`（边数、按类型分布、推断边数、时期/轨迹计数、最强 5 条关系），
+  供只读结论的消费者使用；完整边仍在 `context.json.annotated_relations`。
+- **`analyze_regex_safety`**：识别「量词修饰的重叠选择支」——`(?:a|aa)+$`、`(a|a)+`、`^(\w|\w\d)+$`
+  现在判危；同时收紧误报，`(ab)+`、`(a|b)+`、`(?:ab|cd)+` 不再被判为灾难性回溯。
+- **`canon_checker.cross_validate`**：手工构造或旧版声明缺 `field_label` 时不再 `KeyError`，
+  回退到 `CANON_FIELDS` 的标签。
+
+### Tooling
+- `pyproject.toml`：`warn_redundant_casts` 从 per-module overrides 移到全局，消除 3 条配置警告；
+  mypy 22 个文件 0 错误。
+- CI：`lint` job 增加 `ruff format --check tools/ tests/`；覆盖率门禁 `--cov-fail-under` 由 44 提到 **58**。
+- 全仓 `ruff format`（26 个文件重排），补 `E501` 长行。
+
+### Tests
+- **410 passed**（v3.6.3 为 356）：新增 `tests/test_v370.py`（29 条：标记分层、ensemble 口径、产物字段、
+  eligibility/skipped、交互复核、summary、正则正负样本、W 运行时画像）与 `tests/test_validators_coverage.py`（25 条）。
+- 覆盖率：行 58.27% → **66.40%**，分支 47.42% → **56.49%**，综合 54.79% → **63.22%**；
+  `persona_validator` 27.49% → 75.4%，`canon_checker` 40.51% → 67.6%。
+
+### Known limits
+- 阶段推断仍是**基于词表与元数据的启发式**，不是剧情时间线对齐。没有强标记的行只能是 `low`；
+  `--interactive` 是当前唯一的人工兜底，适合少量关键角色，不适合批量。
+- 覆盖率提升集中在两个验证器与新增路径，`prts_client`（40.5%）、`game_data_parser`（39.2%）、
+  `version_manager`（34.5%）仍偏低，属下一轮工作。
+
+---
+
+## [3.6.3] — 2026-12-16
+
+### Fixed
+- **对话对象误判**：`infer_interlocutor_from_content` 原来用 `(你|您).{0,5}{角色名}` 判断称呼，
+  把「你啊，阿米娅身上的那个」「这就是你和凯尔希在这里…」这类**只是提到名字**的句子
+  也判成对话对象，凭空给关系图加了 `dialogue` 边（W 样例里对凯尔希、阿米娅各多一条 0.35 边）。
+  现在只认句首称呼、逗号后的句末称呼、`你是/你就是/想必是` 身份句三类明确信号。
+- **标题已映射为「无对话对象」时不再被内容推断覆盖**：如战斗结算类标题，避免又凭空补出对话对象。
+- 文档维度口径统一：`README_EN.md`、`docs/ARTIFACTS.md`、`docs/FIDELITY.md` 由「7 维」改为「8 维」。
+- `README.md` 的 FAQ「为什么有时 `relationship_graph.json` 是空的？」改为与实际实现一致的说明
+  （三层可回溯证据 + `--operator-db` 补名库）。
+
+### Tests
+- 356 passed（+2：对话对象推断忽略提及、标题映射为 None 时不回退内容推断）。
+
+---
+
+## [3.6.2] — 2026-12-16
+
+### Fixed
+- **`--output-dir` 契约**：`skill_writer` 新增 `--output-dir`，`pipeline.step_write` 直接传完整目录。
+  修复 README 快速开始把 `meta.json` / `SKILL.md` / `versions/` 写到父目录下 `slug` 同名目录的问题
+  （输出目录末级名不再必须等于 slug）。
+- **新角色引导流程**：`context_annotator` 的 `--knowledge-md` 改为可选，缺失时不再跳过整步标注，
+  也不再回填特蕾西娅的默认时间线；`pipeline --strict` 在没有任何可验证源文件时返回失败（此前静默通过）。
+- **`data_injector`**：默认输出不再跳过 `relationships` 段；`format_speech_acts` 兼容
+  `global/global_raw/behavioral_patterns[].rule` 新结构；`format_fingerprint` 读取自然意象的
+  `density/interpretation` 字段；输出 `annotated_relations[].trajectory` 关系演变。
+- **`persona_validator` 评分口径**：没有可测规则的层不再记 100 分，也不计入总分权重
+  （按剩余层归一化），输出 `scored_layers`；全无可测规则时标记「未评分」。
+  样例 W 的综合分由 80.1（B）回到 73.4（C），Layer 2 的 22.2 分不再被虚高的 100 分掩盖。
+- **`temporal_slicer`**：无原始样本时不再伪造 `p_value` / `effect_size`（置 `null` 并注明未检验）；
+  修复 Mann-Whitney 连续性校正方向；规则置信度按最小样本量折减（<5 条切片不生成规则，
+  <20 条线性打折），规则新增 `sample_size` / `low_sample`。
+- **`dialogue_fingerprint`**：标点过滤正则补齐 ASCII 标点，`"....."` 不再成为第一口头禅。
+- **`canon_checker`**：`check_character_consistency` 改读 `layer0_rules`（兼容旧键）并在
+  `--sources` 含 persona 时自动运行；设定声明提取容忍 markdown 加粗；阵营沿革按集合交集判相容
+  而非一律 conflicted；G001 减少对「整合运动领袖塔露拉」这类他人描述的误报。
+- **`context_annotator`**：`--interactive` 真正生效（逐条复核低置信度时期）；语音标注接入
+  `classify_situation_v2` 与 `infer_interlocutor_from_content` 多信号路径；`phase_inferrer`
+  移除未实现的 `--interactive` 参数。
+- **其他**：`OPERATOR_DEFAULT_PHASE["W"]` 改为 `babel`（与 PRTS 分类及文档一致）；
+  `parse_local_file` 补齐 `name_zh/slug/source_url`；`skill_writer` 缺参走 `usage_error`（退出码 2）；
+  空名字兼容 API 不再触发 `op-da39a3ee` 兜底；删除根目录重复的 `prompts/` 副本。
+
+### Tests
+- 354 passed（+27：`tests/test_regression_v362.py`）
+- 覆盖率：行 58.27% / 分支 47.42% / 综合 54.79%（v3.6.1 为 54.71 / 43.59 / 51.15）
+
+---
+
 ## [3.6.1] — 2026-10-27
 
 ### Fixed

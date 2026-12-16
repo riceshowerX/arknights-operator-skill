@@ -65,48 +65,50 @@ try:
         infer_phase_from_activity_meta,
         infer_phase_from_chapter_code,  # noqa: F401  (optional dependency)
     )
+
     HAS_PHASE_INFERRER = True
 except ImportError:
     HAS_PHASE_INFERRER = False
 
 # 剧情模拟器脚本中的叙述行（不带 name= 的纯文本行）
 # 格式：直接在 [dialog] 或 [Delay] 之间出现的中文文本
-SCRIPT_NARRATION_RE = re.compile(r'^[^\[\]{|}<>/]+$', re.MULTILINE)
+SCRIPT_NARRATION_RE = re.compile(r"^[^\[\]{|}<>/]+$", re.MULTILINE)
 
 # 括号内动作/神态
-NARRATION_RE = re.compile(r'[（(](.+?)[）)]')
+NARRATION_RE = re.compile(r"[（(](.+?)[）)]")
 
 # 脚本中的舞台指令（需要跳过的行）
 SCRIPT_DIRECTIVE_RE = re.compile(
-    r'^\s*\['
-    r'(?!name=)'
-    r'|^\s*\{\{'
-    r'|^\s*\|'
-    r'|^\s*<'
-    r'|^\s*$',
+    r"^\s*\["
+    r"(?!name=)"
+    r"|^\s*\{\{"
+    r"|^\s*\|"
+    r"|^\s*<"
+    r"|^\s*$",
     re.MULTILINE,
 )
 
 # 需要从对话文本中清洗的脚本标记
 SCRIPT_NOISE_RE = re.compile(
-    r'\[charslot[^\]]*\]|\[Camera[^\]]*\]|\[Image[^\]]*\]|\[Background[^\]]*\]'
-    r'|\[PlaySound[^\]]*\]|\[playsound[^\]]*\]|\[playMusic[^\]]*\]'
-    r'|\[stopmusic\]|\[StopMusic[^\]]*\]|\[SoundVolume[^\]]*\]'
-    r'|\[Blocker[^\]]*\]|\[Delay[^\]]*\]|\[dialog\]|\[Dialog\]'
-    r'|\[Decision[^\]]*\]|\[Predicate[^\]]*\]|\[PredicateReferences[^\]]*\]'
-    r'|\[HEADER[^\]]*\]|\[Sticker[^\]]*\]|\[subtitle[^\]]*\]'
-    r'|\[showitem[^\]]*\]|\[Hideitem[^\]]*\]'
-    r'|\[character[^\]]*\]|\[Character[^\]]*\]'
-    r'|\[action[^\]]*\]|\[MoveScreen[^\]]*\]'
-    r'|\[PlayMusic[^\]]*\]|\[StopMusic[^\]]*\]'
-    r'|\[soundchannel[^\]]*\]|\[SoundChannel[^\]]*\]'
-    r'|\[delay[^\]]*\]|\[Delay[^\]]*\]'
+    r"\[charslot[^\]]*\]|\[Camera[^\]]*\]|\[Image[^\]]*\]|\[Background[^\]]*\]"
+    r"|\[PlaySound[^\]]*\]|\[playsound[^\]]*\]|\[playMusic[^\]]*\]"
+    r"|\[stopmusic\]|\[StopMusic[^\]]*\]|\[SoundVolume[^\]]*\]"
+    r"|\[Blocker[^\]]*\]|\[Delay[^\]]*\]|\[dialog\]|\[Dialog\]"
+    r"|\[Decision[^\]]*\]|\[Predicate[^\]]*\]|\[PredicateReferences[^\]]*\]"
+    r"|\[HEADER[^\]]*\]|\[Sticker[^\]]*\]|\[subtitle[^\]]*\]"
+    r"|\[showitem[^\]]*\]|\[Hideitem[^\]]*\]"
+    r"|\[character[^\]]*\]|\[Character[^\]]*\]"
+    r"|\[action[^\]]*\]|\[MoveScreen[^\]]*\]"
+    r"|\[PlayMusic[^\]]*\]|\[StopMusic[^\]]*\]"
+    r"|\[soundchannel[^\]]*\]|\[SoundChannel[^\]]*\]"
+    r"|\[delay[^\]]*\]|\[Delay[^\]]*\]"
 )
 
 
 # ──────────────────────────────────────────────
 # PRTS API（直接使用 prts_client 统一客户端）
 # ──────────────────────────────────────────────
+
 
 def fetch_chapter_wikitext(chapter: str, _depth: int = 0) -> str:
     """获取剧情页面的 wikitext 原文，自动跟随 redirect
@@ -137,6 +139,7 @@ def fetch_chapter_wikitext(chapter: str, _depth: int = 0) -> str:
 # ──────────────────────────────────────────────
 # 对话提取
 # ──────────────────────────────────────────────
+
 
 def extract_dialogues(wikitext: str, character: str) -> list[dict]:
     """
@@ -202,7 +205,7 @@ def _extract_script_dialogues(wikitext: str, character: str) -> list[dict]:
         pos = m.start()
         title = m.group(1).strip()
         # 跳过空标题或仅含等号/空白的标题
-        if not title or re.match(r'^[=\s]+$', title):
+        if not title or re.match(r"^[=\s]+$", title):
             continue
         scene_map[pos] = title
 
@@ -212,17 +215,17 @@ def _extract_script_dialogues(wikitext: str, character: str) -> list[dict]:
         raw_text = m.group(2).strip()
 
         # 清洗脚本噪声
-        text = SCRIPT_NOISE_RE.sub('', raw_text)
+        text = SCRIPT_NOISE_RE.sub("", raw_text)
         # 清洗换行和多余空白
-        text = re.sub(r'\n+', '\n', text).strip()
+        text = re.sub(r"\n+", "\n", text).strip()
         # 清洗括号内动作描写
         narrations = NARRATION_RE.findall(text)
-        text = NARRATION_RE.sub('', text).strip()
+        text = NARRATION_RE.sub("", text).strip()
         # 去除残留的脚本片段
-        text = re.sub(r'\[.*?\]', '', text).strip()
+        text = re.sub(r"\[.*?\]", "", text).strip()
         # 去除空行
-        lines = [line.strip() for line in text.split('\n') if line.strip()]
-        text = '\n'.join(lines)
+        lines = [line.strip() for line in text.split("\n") if line.strip()]
+        text = "\n".join(lines)
 
         if not text:
             continue
@@ -236,14 +239,16 @@ def _extract_script_dialogues(wikitext: str, character: str) -> list[dict]:
             else:
                 break
 
-        results.append({
-            "speaker": speaker,
-            "text": text,
-            "narration": narrations,
-            "scene": current_scene,
-            "is_target": speaker == character,
-            "reply_to": None,
-        })
+        results.append(
+            {
+                "speaker": speaker,
+                "text": text,
+                "narration": narrations,
+                "scene": current_scene,
+                "is_target": speaker == character,
+                "reply_to": None,
+            }
+        )
 
     return results
 
@@ -257,7 +262,7 @@ def _extract_wikitext_dialogues(wikitext: str, character: str) -> list[dict]:
     results = []
     current_scene = "未标注场景"
 
-    for line in wikitext.split('\n'):
+    for line in wikitext.split("\n"):
         line_stripped = line.strip()
 
         # 检测场景标题
@@ -265,7 +270,7 @@ def _extract_wikitext_dialogues(wikitext: str, character: str) -> list[dict]:
         if scene_match:
             current_scene = scene_match.group(1).strip()
             # 跳过空标题或仅含等号/空白的标题
-            if not current_scene or re.match(r'^[=\s]+$', current_scene):
+            if not current_scene or re.match(r"^[=\s]+$", current_scene):
                 continue
             continue
 
@@ -277,20 +282,22 @@ def _extract_wikitext_dialogues(wikitext: str, character: str) -> list[dict]:
 
             # 提取括号内动作描写
             narrations = NARRATION_RE.findall(text)
-            clean_text = NARRATION_RE.sub('', text).strip()
+            clean_text = NARRATION_RE.sub("", text).strip()
 
             # 过滤空文本
             if not clean_text:
                 continue
 
-            results.append({
-                "speaker": speaker,
-                "text": clean_text,
-                "narration": narrations,
-                "scene": current_scene,
-                "is_target": speaker == character,
-                "reply_to": None,
-            })
+            results.append(
+                {
+                    "speaker": speaker,
+                    "text": clean_text,
+                    "narration": narrations,
+                    "scene": current_scene,
+                    "is_target": speaker == character,
+                    "reply_to": None,
+                }
+            )
 
     return results
 
@@ -298,6 +305,7 @@ def _extract_wikitext_dialogues(wikitext: str, character: str) -> list[dict]:
 # ──────────────────────────────────────────────
 # 场景与时期推断
 # ──────────────────────────────────────────────
+
 
 def detect_situation_type(scene: str, text: str, narration: list) -> str:
     """基于关键词推断场景类型"""
@@ -345,10 +353,10 @@ def normalize_speaker_name(raw_name: str, target_character: str = "") -> str:
         标准化后的名称
     """
     # 去除括号注释
-    clean = re.sub(r'[（(].+?[）)]', '', raw_name).strip()
+    clean = re.sub(r"[（(].+?[）)]", "", raw_name).strip()
 
     # 去除多余空白
-    clean = re.sub(r'\s+', '', clean)
+    clean = re.sub(r"\s+", "", clean)
 
     # 别名映射
     if clean in _SPEAKER_ALIAS_MAP:
@@ -497,24 +505,28 @@ def discover_story_pages(activity_name: str) -> list[str]:
     pages = []
     for suffix in ["/BEG", "/END", "/NBT", "/BEG2", "/END2"]:
         search_term = f"{activity_name}{suffix}"
-        data = prts_api_get({
-            "action": "query",
-            "list": "prefixsearch",
-            "pssearch": search_term,
-            "pslimit": "50",
-        })
+        data = prts_api_get(
+            {
+                "action": "query",
+                "list": "prefixsearch",
+                "pssearch": search_term,
+                "pslimit": "50",
+            }
+        )
         for r in data.get("query", {}).get("prefixsearch", []):
             title = r.get("title", "")
             if title and title not in pages:
                 pages.append(title)
 
     # 也搜索活动名本身（可能直接包含剧情）
-    data = prts_api_get({
-        "action": "query",
-        "list": "prefixsearch",
-        "pssearch": activity_name,
-        "pslimit": "50",
-    })
+    data = prts_api_get(
+        {
+            "action": "query",
+            "list": "prefixsearch",
+            "pssearch": activity_name,
+            "pslimit": "50",
+        }
+    )
     for r in data.get("query", {}).get("prefixsearch", []):
         title = r.get("title", "")
         if title and title not in pages and any(s in title for s in ["/BEG", "/END", "/NBT"]):
@@ -529,16 +541,13 @@ def discover_story_pages(activity_name: str) -> list[str]:
 # CLI 入口
 # ──────────────────────────────────────────────
 
+
 def main():
     parser = argparse.ArgumentParser(description="PRTS 剧情对话提取器")
     parser.add_argument(
-        "--chapter", action="append",
-        help="章节/剧情页面名（可多次指定），如 'DM-1 埋藏/BEG' 或 '7-10 暗淡者之火/BEG'"
+        "--chapter", action="append", help="章节/剧情页面名（可多次指定），如 'DM-1 埋藏/BEG' 或 '7-10 暗淡者之火/BEG'"
     )
-    parser.add_argument(
-        "--discover",
-        help="自动发现活动的剧情子页面（传入活动名或章节前缀，如 'DM'、'生于黑夜'）"
-    )
+    parser.add_argument("--discover", help="自动发现活动的剧情子页面（传入活动名或章节前缀，如 'DM'、'生于黑夜'）")
     parser.add_argument("--character", required=True, help="角色名")
     parser.add_argument("--output", help="输出文件路径（默认 stdout）")
     args = parser.parse_args()
@@ -569,9 +578,7 @@ def main():
 
         # 标注场景类型和时期
         for d in dialogues:
-            d["situation_type"] = detect_situation_type(
-                d["scene"], d["text"], d.get("narration", [])
-            )
+            d["situation_type"] = detect_situation_type(d["scene"], d["text"], d.get("narration", []))
             d["phase"] = infer_phase(d["scene"], chapter)
 
         # 统计
@@ -602,11 +609,16 @@ def main():
 
     if args.output:
         atomic_write_text(args.output, output_json)
-        print(json.dumps({
-            "success": True,
-            "output": args.output,
-            "target_lines": result["total_target_lines"],
-        }, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "success": True,
+                    "output": args.output,
+                    "target_lines": result["total_target_lines"],
+                },
+                ensure_ascii=False,
+            )
+        )
     else:
         print(output_json)
 

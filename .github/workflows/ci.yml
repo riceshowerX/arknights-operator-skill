@@ -50,7 +50,7 @@ jobs:
       # 单行写法：Windows runner 默认 shell 是 PowerShell，bash 的「\」续行会被
       # 解析成「-- 一元运算符」而报 ParserError（v3.6.0 首次 Windows CI 即因此失败）
       - name: Run tests with coverage
-        run: python -m pytest tests/ --cov=tools --cov-branch --cov-report=xml --cov-report=term-missing --cov-fail-under=44
+        run: python -m pytest tests/ --cov=tools --cov-branch --cov-report=xml --cov-report=term-missing --cov-fail-under=58
 
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
@@ -78,6 +78,10 @@ jobs:
 
       - name: Run ruff
         run: ruff check tools/ tests/
+
+      # v3.7.0 起格式也纳入门禁：此前 26 个文件「未格式化」却无人发现
+      - name: Check formatting
+        run: ruff format --check tools/ tests/
 
       # v3.6.1 起 mypy 清零（125 → 0），类型检查转为阻断项
       - name: Run mypy

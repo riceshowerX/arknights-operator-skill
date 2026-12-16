@@ -72,15 +72,10 @@ def _validate_regex_safety(pattern: str, source_id: str = "") -> None:
     risks = analyze_regex_safety(pattern)
     if risks:
         joined = "; ".join(risks)
-        raise ValueError(
-            f"正则包含 ReDoS 风险 [{source_id}]: {joined} — {pattern[:80]}"
-        )
+        raise ValueError(f"正则包含 ReDoS 风险 [{source_id}]: {joined} — {pattern[:80]}")
 
 
-
-def _validate_all_patterns_safety(
-    check_patterns: list, exclude_patterns: list, source_id: str
-) -> None:
+def _validate_all_patterns_safety(check_patterns: list, exclude_patterns: list, source_id: str) -> None:
     """同时验证 check_patterns 和 exclude_patterns 的正则安全性。
 
     Args:
@@ -117,7 +112,7 @@ GENERIC_MISCONCEPTION_PATTERNS = [
         "description": "检测角色是否被错误地归入不相关的阵营",
         "check_patterns": [
             {
-                "pattern": r"(整合运动|深池|莱茵生命|喀兰贸易).{0,10}(创始人|领袖|首领|核心成员)",
+                "pattern": r"(?:是|成为|担任|作为|身为|被称为)(整合运动|深池|莱茵生命|喀兰贸易).{0,10}(创始人|领袖|首领|核心成员)",  # noqa: E501
                 "warning": "请确认该角色是否确实属于此阵营",
             },
         ],
@@ -188,13 +183,15 @@ def _load_builtin_misconceptions() -> list[dict]:
         except ValueError as e:
             logger.warning("内置误解项 %s 的正则不安全，已跳过: %s", item.get("id"), e)
             continue
-        result.append({
-            "id": item["id"],
-            "wrong": item.get("wrong", ""),
-            "correct": item.get("correct", ""),
-            "check_patterns": norm_patterns,
-            "exclude_patterns": excludes,
-        })
+        result.append(
+            {
+                "id": item["id"],
+                "wrong": item.get("wrong", ""),
+                "correct": item.get("correct", ""),
+                "check_patterns": norm_patterns,
+                "exclude_patterns": excludes,
+            }
+        )
     return result
 
 
@@ -261,13 +258,15 @@ def load_misconceptions(filepath: str | None = None) -> list[dict]:
             print(f"警告：误解项 {item.get('id')} 的正则不安全，已跳过: {e}", file=sys.stderr)
             continue
 
-        normalized.append({
-            "id": item["id"],
-            "wrong": item.get("wrong", ""),
-            "correct": item.get("correct", ""),
-            "check_patterns": norm_patterns,
-            "exclude_patterns": excludes,
-        })
+        normalized.append(
+            {
+                "id": item["id"],
+                "wrong": item.get("wrong", ""),
+                "correct": item.get("correct", ""),
+                "check_patterns": norm_patterns,
+                "exclude_patterns": excludes,
+            }
+        )
 
     # 合并：内置 + 自定义
     builtin_ids = {m["id"] for m in BUILTIN_MISCONCEPTIONS}
@@ -294,28 +293,32 @@ CANON_FIELDS = {
     "race": {
         "label": "种族",
         "patterns": [
-            r"种族[：:]\s*(萨卡兹|卡特斯|佩洛|鲁珀|菲林|瓦伊凡|鬼|德拉克|里拉|黎博利|龙|沃尔珀|阿达克利斯|安努拉|埃德菲尔|菲尼克斯|未知)(?:\s|混血|[，,\n。]|$)",
+            # 容忍 markdown 强调：**种族**: 萨卡兹
+            r"种族[*_\s]*[：:][*_\s]*(萨卡兹|卡特斯|佩洛|鲁珀|菲林|瓦伊凡|鬼|德拉克|里拉|黎博利|龙|沃尔珀|阿达克利斯|安努拉|埃德菲尔|菲尼克斯|未知)(?:\s|混血|[，,\n。]|$)",
             r"(?:是|身为)(萨卡兹|卡特斯|佩洛|鲁珀|菲林|瓦伊凡|鬼|德拉克|里拉|黎博利|龙|沃尔珀|未知)",
         ],
     },
     "faction": {
         "label": "阵营",
         "patterns": [
-            r"阵营[：:]\s*(巴别塔|罗德岛|整合运动|龙门近卫局|龙门|卡兹戴尔|莱茵生命|喀兰贸易|维多利亚|深池|谢拉格|乌萨斯|炎国|东国|叙拉古|伊比利亚|萨米)(?:\s|[，,\n。]|$)",
-            r"(巴别塔|罗德岛|整合运动|龙门|卡兹戴尔|莱茵生命|喀兰贸易|维多利亚|深池)(?:的|创始人|成员|领袖|核心)",
+            # 取整行（如「巴别塔（前）→ 整合运动（前）→ 罗德岛」），不拆成互相矛盾的片段
+            r"阵营[*_\s]*[：:][*_\s]*([^\n]{1,48})",
+            # 只认明确的归属表述，避免把「整合运动领袖塔露拉」这类描述其他角色的
+            # 句子误判为当前角色的阵营声明
+            r"(?:曾加入|加入过|加入了|隶属于|属于)(巴别塔|罗德岛|整合运动|龙门近卫局|卡兹戴尔|莱茵生命|喀兰贸易|维多利亚|深池|谢拉格|乌萨斯|炎国|东国|叙拉古|伊比利亚|萨米)",
         ],
     },
     "identity": {
         "label": "身份",
         "patterns": [
-            r"身份[：:]\s*([^\n,，。]{2,30})",
+            r"身份[*_\s]*[：:][*_\s]*([^\n,，。]{2,30})",
             r"是([^\n,，。]*?(?:魔王|领袖|摄政王|干员|创始人|指挥官|战士|学者|公爵|骑士|医生|猎人))(?:[，,\n。]|$)",
         ],
     },
     "mbti": {
         "label": "MBTI",
         "patterns": [
-            r"MBTI[：:]\s*([A-Z]{4})",
+            r"MBTI[*_\s]*[：:]?\s*\**\s*([A-Z]{4})",
             r"(INFJ|INTJ|INFP|ENFP|ENTJ|ISTJ|ISFJ|ESFJ|ESTJ|ESTP|ESFP|ISTP|ISFP|ENTP|INTP)",
         ],
     },
@@ -334,19 +337,23 @@ def extract_canon_claims(text: str, source_label: str) -> list[dict]:
         for pattern in config["patterns"]:
             for match in re.finditer(pattern, text):
                 value = (match.group(1) if match.lastindex else match.group(0)).strip()
+                # 去掉 markdown 加粗/斜体标记与行尾标点
+                value = value.strip("*_` ").rstrip("。；;，,")
                 if value and len(value) < 50:
                     # 提取上下文
                     start = max(0, match.start() - 30)
                     end = min(len(text), match.end() + 30)
                     context = text[start:end].strip()
 
-                    claims.append({
-                        "field": field,
-                        "field_label": config["label"],
-                        "value": value,
-                        "source": source_label,
-                        "context": context,
-                    })
+                    claims.append(
+                        {
+                            "field": field,
+                            "field_label": config["label"],
+                            "value": value,
+                            "source": source_label,
+                            "context": context,
+                        }
+                    )
 
     # 去重：同一字段同一值同一来源只保留一条
     seen = set()
@@ -415,15 +422,17 @@ def check_misconceptions(
                 # 文本正在纠正误解，不报警
                 continue
 
-            warnings.append({
-                "misconception_id": m["id"],
-                "wrong": m["wrong"],
-                "correct": m["correct"],
-                "matched_pattern": pattern,
-                "matched_text": match.group(0),
-                "warning": warning_text,
-                "source": source_label,
-            })
+            warnings.append(
+                {
+                    "misconception_id": m["id"],
+                    "wrong": m["wrong"],
+                    "correct": m["correct"],
+                    "matched_pattern": pattern,
+                    "matched_text": match.group(0),
+                    "warning": warning_text,
+                    "source": source_label,
+                }
+            )
 
     return warnings
 
@@ -479,14 +488,16 @@ def check_generic_misconceptions(
             if any(cue in surrounding for cue in negation_cues):
                 continue
 
-            warnings.append({
-                "pattern_id": p["id"],
-                "category": p.get("category", "通用检测"),
-                "description": p.get("description", ""),
-                "matched_text": match.group(0),
-                "warning": warning_text,
-                "source": source_label,
-            })
+            warnings.append(
+                {
+                    "pattern_id": p["id"],
+                    "category": p.get("category", "通用检测"),
+                    "description": p.get("description", ""),
+                    "matched_text": match.group(0),
+                    "warning": warning_text,
+                    "source": source_label,
+                }
+            )
 
     return warnings
 
@@ -527,39 +538,49 @@ def check_character_consistency(
             if "感叹号" in taboo or "！" in taboo:
                 excl_count = text.count("！") + text.count("!")
                 if excl_count > 0:
-                    issues.append({
-                        "type": "taboo_violation",
-                        "rule": taboo,
-                        "detail": f"文本包含 {excl_count} 个感叹号，违反禁忌",
-                        "severity": "error",
-                    })
+                    issues.append(
+                        {
+                            "type": "taboo_violation",
+                            "rule": taboo,
+                            "detail": f"文本包含 {excl_count} 个感叹号，违反禁忌",
+                            "severity": "error",
+                        }
+                    )
 
             # 粗话禁忌
             if "粗话" in taboo or "脏话" in taboo:
                 profanity_words = ["他妈", "操", "妈的", "靠", "卧槽", "草"]
                 found = [w for w in profanity_words if w in text]
                 if found:
-                    issues.append({
-                        "type": "taboo_violation",
-                        "rule": taboo,
-                        "detail": f"文本包含疑似粗话: {', '.join(found)}",
-                        "severity": "error",
-                    })
+                    issues.append(
+                        {
+                            "type": "taboo_violation",
+                            "rule": taboo,
+                            "detail": f"文本包含疑似粗话: {', '.join(found)}",
+                            "severity": "error",
+                        }
+                    )
 
             # 冷漠禁忌
             if "冷漠" in taboo or "冷淡" in taboo:
                 cold_words = ["无所谓", "随便", "不关我事", "与我无关", "懒得管"]
                 found = [w for w in cold_words if w in text]
                 if found:
-                    issues.append({
-                        "type": "consistency_warning",
-                        "rule": taboo,
-                        "detail": f"文本可能表现出冷漠: {', '.join(found)}",
-                        "severity": "warning",
-                    })
+                    issues.append(
+                        {
+                            "type": "consistency_warning",
+                            "rule": taboo,
+                            "detail": f"文本可能表现出冷漠: {', '.join(found)}",
+                            "severity": "warning",
+                        }
+                    )
 
-    # 检查 Layer 0 核心规则
-    core_rules = persona.get("layer0_core", [])
+    # 检查 Layer 0 核心规则（parse_persona 产出键为 layer0_rules；兼容旧键/字符串形式）
+    core_rules = persona.get("layer0_rules")
+    if core_rules is None:
+        core_rules = persona.get("layer0_core", [])
+    if isinstance(core_rules, str):
+        core_rules = [core_rules]
     if isinstance(core_rules, list):
         for rule in core_rules:
             if not isinstance(rule, str):
@@ -570,12 +591,14 @@ def check_character_consistency(
                 harsh_words = ["去死", "滚", "废物", "垃圾", "杀了你"]
                 found = [w for w in harsh_words if w in text]
                 if found:
-                    issues.append({
-                        "type": "core_violation",
-                        "rule": rule,
-                        "detail": f"文本包含与核心规则矛盾的表达: {', '.join(found)}",
-                        "severity": "error",
-                    })
+                    issues.append(
+                        {
+                            "type": "core_violation",
+                            "rule": rule,
+                            "detail": f"文本包含与核心规则矛盾的表达: {', '.join(found)}",
+                            "severity": "error",
+                        }
+                    )
 
     return issues
 
@@ -583,6 +606,7 @@ def check_character_consistency(
 # ──────────────────────────────────────────────
 # 交叉验证
 # ──────────────────────────────────────────────
+
 
 def cross_validate(all_claims: list[dict]) -> list[dict]:
     """
@@ -600,6 +624,31 @@ def cross_validate(all_claims: list[dict]) -> list[dict]:
 
     results = []
 
+    # 阵营类声明常包含历史沿革（"巴别塔（前）→ 整合运动（前）→ 罗德岛"），
+    # 不同来源写法不同但不一定矛盾：按阵营集合求交集判断是否相容。
+    faction_tokens = [
+        "巴别塔",
+        "罗德岛",
+        "整合运动",
+        "龙门近卫局",
+        "龙门",
+        "卡兹戴尔",
+        "莱茵生命",
+        "喀兰贸易",
+        "维多利亚",
+        "深池",
+        "谢拉格",
+        "乌萨斯",
+        "炎国",
+        "东国",
+        "叙拉古",
+        "伊比利亚",
+        "萨米",
+    ]
+
+    def _faction_set(value: str) -> set[str]:
+        return {tok for tok in faction_tokens if tok in value}
+
     for field, claims in sorted(field_claims.items()):
         # 归一化值（去空格、统一标点）
         normalized_values: dict[str, list] = {}
@@ -607,39 +656,74 @@ def cross_validate(all_claims: list[dict]) -> list[dict]:
             nv = c["value"].replace(" ", "").replace("（", "(").replace("）", ")")
             normalized_values.setdefault(nv, []).append(c)
 
-        field_label = claims[0]["field_label"]
+        # 兼容手工构造 / 旧版声明：缺 field_label 时回退到 CANON_FIELDS 的中文标签
+        field_label = claims[0].get("field_label") or CANON_FIELDS.get(field, {}).get("label", field)
+
+        if field == "faction" and len(normalized_values) > 1:
+            # 先按来源合并（同一来源的多句归属描述是补充关系），再跨来源求交集
+            by_source: dict[str, set[str]] = {}
+            for c in claims:
+                by_source.setdefault(c["source"], set()).update(_faction_set(c["value"]))
+            sets = [s for s in by_source.values() if s]
+            common = set.intersection(*sets) if sets and len(sets) == len(by_source) else set()
+            if common:
+                ordered_tokens: list[str] = []
+                for c in claims:
+                    for tok in faction_tokens:
+                        if tok in c["value"] and tok not in ordered_tokens:
+                            ordered_tokens.append(tok)
+                sources = sorted({c["source"] for c in claims})
+                results.append(
+                    {
+                        "field": field,
+                        "label": field_label,
+                        "status": "confirmed" if len(sources) >= 2 else "unverified",
+                        "value": "、".join(ordered_tokens),
+                        "source_count": len(sources),
+                        "sources": sources,
+                        "confidence": "high" if len(sources) >= 2 else "medium",
+                        "note": "多来源阵营声明存在交集，按相容处理（历史沿革表述差异）",
+                    }
+                )
+                continue
 
         if len(normalized_values) == 1:
             # 所有来源一致
             value = list(normalized_values.keys())[0]
             sources = [c["source"] for c in normalized_values[value]]
-            results.append({
-                "field": field,
-                "label": field_label,
-                "status": "confirmed",
-                "value": value,
-                "source_count": len(sources),
-                "sources": sources,
-                "confidence": "high" if len(sources) >= 2 else "medium",
-            })
+            results.append(
+                {
+                    "field": field,
+                    "label": field_label,
+                    "status": "confirmed",
+                    "value": value,
+                    "source_count": len(sources),
+                    "sources": sources,
+                    "confidence": "high" if len(sources) >= 2 else "medium",
+                }
+            )
         else:
             # 存在不一致
             versions = []
             for _nv, cs in normalized_values.items():
-                versions.append({
-                    "value": cs[0]["value"],
-                    "sources": [c["source"] for c in cs],
-                    "source_count": len(cs),
-                })
+                versions.append(
+                    {
+                        "value": cs[0]["value"],
+                        "sources": [c["source"] for c in cs],
+                        "source_count": len(cs),
+                    }
+                )
 
-            results.append({
-                "field": field,
-                "label": field_label,
-                "status": "conflicted",
-                "versions": versions,
-                "confidence": "low",
-                "recommendation": "需要人工确认正确版本",
-            })
+            results.append(
+                {
+                    "field": field,
+                    "label": field_label,
+                    "status": "conflicted",
+                    "versions": versions,
+                    "confidence": "low",
+                    "recommendation": "需要人工确认正确版本",
+                }
+            )
 
     # 标记仅有单一来源的字段
     for r in results:
@@ -677,6 +761,7 @@ def rate_source_reliability(source_label: str) -> str:
 # 文件读取
 # ──────────────────────────────────────────────
 
+
 def load_sources(filepaths: list[str]) -> list[tuple[str, str]]:
     """加载多个来源文件"""
     sources = []
@@ -693,6 +778,7 @@ def load_sources(filepaths: list[str]) -> list[tuple[str, str]]:
 # ──────────────────────────────────────────────
 # CLI
 # ──────────────────────────────────────────────
+
 
 def main():
     cli.require_assets()
@@ -742,6 +828,33 @@ def main():
     # 交叉验证
     validated = cross_validate(all_claims)
 
+    # 角色一致性检查：若来源里包含 persona.md，用其 Layer 0/5 规则检查其他来源文本
+    consistency_issues: list[dict] = []
+    persona_idx = next(
+        (i for i, (_, label) in enumerate(sources) if "persona" in Path(label).name.lower()),
+        None,
+    )
+    if persona_idx is not None:
+        # sources 里存的是文件名（path.name），从这里找回原始完整路径
+        persona_path = next(
+            (Path(fp) for fp in args.sources if Path(fp).exists() and Path(fp).name == sources[persona_idx][1]),
+            None,
+        )
+        if persona_path is not None and persona_path.exists():
+            try:
+                from persona_validator import parse_persona
+
+                persona_data = parse_persona(str(persona_path))
+                for i, (content, label) in enumerate(sources):
+                    if i == persona_idx:
+                        continue
+                    for issue in check_character_consistency(content, persona_data):
+                        issue_with_source = dict(issue)
+                        issue_with_source["source"] = label
+                        consistency_issues.append(issue_with_source)
+            except Exception as e:  # noqa: BLE001 - 校验失败不应中断主报告
+                logger.warning("角色一致性检查失败: %s", e)
+
     # 统计
     confirmed = sum(1 for v in validated if v["status"] == "confirmed")
     conflicted = sum(1 for v in validated if v["status"] == "conflicted")
@@ -756,13 +869,13 @@ def main():
             "unverified": unverified,
             "misconception_warnings": len(all_warnings),
             "generic_warnings": len(all_generic_warnings),
+            "character_consistency_issues": len(consistency_issues),
         },
         "validated_fields": validated,
         "misconception_warnings": all_warnings,
         "generic_pattern_warnings": all_generic_warnings,
-        "source_reliability": {
-            label: rate_source_reliability(label) for _, label in sources
-        },
+        "character_consistency_issues": consistency_issues,
+        "source_reliability": {label: rate_source_reliability(label) for _, label in sources},
     }
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
