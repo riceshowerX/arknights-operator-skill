@@ -4,10 +4,10 @@
 
 明日方舟角色蒸馏工具，将游戏角色转化为结构化 AI Skill。采用 Knowledge + Persona 双轨分离架构，五层优先级 Persona 结构，支持资料导入、语境化分析、对话纠正和版本管理。
 
-**版本**: 3.7.1（单一来源：pyproject.toml；变更见 `CHANGELOG.md`）
+**版本**: 3.8.0（单一来源：pyproject.toml；变更见 `CHANGELOG.md`）
 **技术栈**: Python 3 (标准库), Markdown, JSON
 **已验证角色**: 特蕾西娅 (operators/te-lei-xi-ya/), W (operators/w/)
-**测试**: `python3 -m pytest tests/ -v` (465 项通过 + 0 skipped，含多阵营泛化测试、v3.5.1/v3.6.0/v3.6.1/v3.6.2/v3.6.3/v3.7.0 回归测试；类型检查 `mypy tools/` 0 错误)
+**测试**: `python3 -m pytest tests/ -v` (564 项通过 + 0 skipped，含多阵营泛化测试、v3.5.1/v3.6.0/v3.6.1/v3.6.2/v3.6.3/v3.7.0/v3.7.1/v3.8.0 回归测试；类型检查 `mypy tools/` 0 错误)
 **质量门禁**: `python3 -m ruff check tools/ tests/`（0 违规）
 **工程配置**: `pyproject.toml` (含 ruff、mypy、pytest 配置)
 

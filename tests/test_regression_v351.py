@@ -379,19 +379,23 @@ class TestOperatorArtifactHealth(unittest.TestCase):
             f"W 应有至少 2 个时期，实际 phase_distribution: {phase_dist}",
         )
 
-    def test_w_temporal_slices_has_rules(self):
-        """W 的 temporal_slices 应有时序规则（v3.5.0 为 0，因 timeline/phase 不匹配）"""
+    def test_w_temporal_slices_explains_zero_rules(self):
+        """W 的切片要么产出规则，要么写明为什么没有
+
+        3.8.0 起切片只接受行级时期归属（phase_scope=line），W 只有 1 个可信切片，
+        因此规则数为 0 是正确结果——但必须有 ``rules_skipped`` 说明，
+        不能让读者以为「没跑」。
+        """
         slices_path = OPERATORS_DIR / "w" / "temporal_slices.json"
         if not slices_path.exists():
             self.skipTest("W temporal_slices.json 不存在")
 
         data = json.loads(slices_path.read_text(encoding="utf-8"))
         rule_count = data.get("rule_count", 0)
-        self.assertGreater(
-            rule_count,
-            0,
-            "W temporal_slices 应有时序规则（v3.5.0 因 timeline/phase 不匹配为 0）",
-        )
+        if rule_count == 0:
+            self.assertIn("整体", data.get("rules_skipped", {}), "0 条规则必须给出原因")
+            self.assertLess(data.get("slice_count", 0), 2, "0 条规则时切片数应不足以对比")
+        self.assertEqual(rule_count, len(data.get("temporal_rules", [])))
 
     def test_all_operator_contexts_pass_schema_validation(self):
         """所有角色 context.json 应通过 schema 校验"""

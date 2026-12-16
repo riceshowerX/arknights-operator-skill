@@ -85,6 +85,7 @@ def run_tool_subprocess(
     args: list[str],
     description: str = "",
     timeout: int = DEFAULT_TOOL_TIMEOUT,
+    interactive: bool = False,
 ) -> bool:
     """以子进程方式运行一个工具脚本
 
@@ -93,6 +94,8 @@ def run_tool_subprocess(
         args: 命令行参数列表
         description: 步骤描述
         timeout: 超时秒数（超时视为该步骤失败）
+        interactive: 是否把 stdin/stdout/stderr 直通给用户。--interactive
+            复核要看到提示并当场输入，捕获输出会让 prompt 被吞掉
 
     Returns:
         是否成功
@@ -110,7 +113,7 @@ def run_tool_subprocess(
         # encoding/errors 显式指定：子进程输出在 GBK 控制台下不再解码崩溃
         result = subprocess.run(
             cmd,
-            capture_output=True,
+            capture_output=not interactive,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -214,20 +217,21 @@ _current_mode: str = MODE_SUBPROCESS
 _current_timeout: int = DEFAULT_TOOL_TIMEOUT
 
 
-def run_tool(tool_name: str, args: list[str], description: str = "") -> bool:
+def run_tool(tool_name: str, args: list[str], description: str = "", interactive: bool = False) -> bool:
     """运行一个工具脚本（根据当前模式选择执行方式）
 
     Args:
         tool_name: 工具脚本名（不含 .py）
         args: 命令行参数列表
         description: 步骤描述
+        interactive: 交互模式（stdin/stdout 直通，供 --interactive 复核使用）
 
     Returns:
         是否成功
     """
     if _current_mode == MODE_FUNCTION:
         return run_tool_function(tool_name, args, description)
-    return run_tool_subprocess(tool_name, args, description, timeout=_current_timeout)
+    return run_tool_subprocess(tool_name, args, description, timeout=_current_timeout, interactive=interactive)
 
 
 # ──────────────────────────────────────────────
@@ -250,6 +254,8 @@ class PipelineConfig:
     dry_run: bool = False  # 仅打印计划
     strict: bool = False  # 严格模式：降级 warning 视为失败
     tool_timeout: int = DEFAULT_TOOL_TIMEOUT  # 单工具子进程超时（秒）
+    semantic: bool = False  # 话语行为语义兜底（默认关闭，精度有限）
+    interactive: bool = False  # 标注后逐条人工复核时期（只用行级/语料级低置信行）
 
     def __post_init__(self) -> None:
         if not self.slug:
@@ -528,7 +534,9 @@ class PipelineRunner:
                 )
                 args.extend(["--story-json", str(legacy_story_json)])
 
-        return run_tool("context_annotator", args, f"语境化标注: {cfg.name}")
+        if cfg.interactive:
+            args.append("--interactive")
+        return run_tool("context_annotator", args, f"语境化标注: {cfg.name}", interactive=cfg.interactive)
 
     def step_analyze(self) -> bool:
         """步骤 3: 分析
@@ -552,6 +560,9 @@ class PipelineRunner:
             desc = TOOL_LABELS.get(tool_name, tool_name)
             out_path = Path(cfg.output_dir) / artifact_name
             args = ["--context-json", context_json] + list(output_args) + [str(out_path)]
+            # 语义兜底默认关闭；--semantic 时只给话语行为分析器加开关
+            if cfg.semantic and tool_name == "speech_act_analyzer":
+                args.append("--semantic")
 
             if not run_tool(tool_name, args, desc):
                 logger.warning("%s 失败，继续执行后续步骤", desc)
@@ -771,6 +782,18 @@ def main():
     )
     parser.add_argument("--dry-run", action="store_true", help="仅打印计划，不执行")
     parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="标注后逐条人工复核时期：覆盖 low/unknown 置信度行与 phase_scope=corpus 的"
+        "语料级归属行（回车保留、输入时期 id 覆盖、q 结束）",
+    )
+    parser.add_argument(
+        "--semantic",
+        action="store_true",
+        help="启用话语行为语义兜底（默认关闭：TF-IDF 原型匹配对中文短句精度有限，"
+        "会产出「你会感染的」→宽慰 这类错标；开启后标签不进画像统计）",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="严格模式：将原本只 warning 的降级情况（如剧情提取失败、"
@@ -807,6 +830,8 @@ def main():
             resume=args.resume,
             dry_run=args.dry_run,
             strict=args.strict,
+            semantic=args.semantic,
+            interactive=args.interactive,
         )
     except ValueError as e:
         logger.error("配置验证失败: %s", e)

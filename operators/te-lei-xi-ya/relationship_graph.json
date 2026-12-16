@@ -1,12 +1,57 @@
 {
   "mode": "contextual",
   "character": "特蕾西娅",
-  "global_edges": 4,
+  "summary": {
+    "character": "特蕾西娅",
+    "edge_count": 6,
+    "by_type": {
+      "mention": 3,
+      "dialogue": 2,
+      "trust": 1
+    },
+    "typed_edge_count": 1,
+    "inferred_edge_count": 25,
+    "phase_count": 1,
+    "trajectory_count": 0,
+    "top_relations": [
+      {
+        "from": "特蕾西娅",
+        "to": "博士",
+        "type": "dialogue",
+        "strength": 0.71
+      },
+      {
+        "from": "特蕾西娅",
+        "to": "阿米娅",
+        "type": "mention",
+        "strength": 0.6
+      },
+      {
+        "from": "特蕾西娅",
+        "to": "博士",
+        "type": "mention",
+        "strength": 0.52
+      },
+      {
+        "from": "特蕾西娅",
+        "to": "凯尔希",
+        "type": "mention",
+        "strength": 0.36
+      },
+      {
+        "from": "特蕾西娅",
+        "to": "阿米娅",
+        "type": "dialogue",
+        "strength": 0.35
+      }
+    ]
+  },
+  "global_edges": 6,
   "global_nodes": 4,
-  "inferred_edges": 19,
+  "inferred_edges": 25,
   "phase_graphs": {
-    "babel": 4
+    "babel": 6
   },
   "trajectories": [],
-  "annotated_relations_count": 4
+  "annotated_relations_count": 6
 }

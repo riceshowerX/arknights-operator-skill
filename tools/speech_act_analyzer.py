@@ -131,15 +131,88 @@ COMPILED_RULES = [(re.compile(p, re.UNICODE), act_type, conf, label) for p, act_
 
 
 # ──────────────────────────────────────────────
+# 语义兜底：原型句库 + TF-IDF
+# ──────────────────────────────────────────────
+
+try:  # 可选依赖：semantic_matcher 与其上级模块一起缺失时静默降级为「只用规则」
+    from semantic_matcher import SemanticMatcher, TfidfBackend
+
+    HAS_SEMANTIC = True
+except ImportError:  # pragma: no cover - 仅异常环境
+    SemanticMatcher = None  # type: ignore[assignment,misc]
+    TfidfBackend = None  # type: ignore[assignment,misc]
+    HAS_SEMANTIC = False
+
+_SEMANTIC_THRESHOLD = 0.34
+_PROTOTYPE_META: dict[str, dict] = {}
+_PROTOTYPE_MATCHER: "SemanticMatcher | None" = None
+
+
+def _load_prototype_matcher() -> "SemanticMatcher | None":
+    """加载原型句库并构建 TF-IDF 匹配器（进程内只构建一次）
+
+    文件缺失/格式错误时返回 None —— 语义兜底是可选增强，不能因此让分类崩掉。
+    """
+    global _PROTOTYPE_MATCHER, _SEMANTIC_THRESHOLD
+    if _PROTOTYPE_MATCHER is not None:
+        return _PROTOTYPE_MATCHER
+    if not HAS_SEMANTIC:
+        return None
+
+    payload = assets.load_json_or(assets.data_file("speech_act_prototypes.json"), {}, kind="话语行为原型句库")
+    prototypes = payload.get("prototypes") if isinstance(payload, dict) else None
+    if not isinstance(prototypes, list):
+        return None
+
+    texts: list[str] = []
+    for item in prototypes:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text", "")).strip()
+        if not text or not item.get("type"):
+            continue
+        texts.append(text)
+        _PROTOTYPE_META[text] = {"type": item["type"], "label": item.get("label", item["type"])}
+
+    if not texts:
+        return None
+    threshold = payload.get("threshold") if isinstance(payload, dict) else None
+    if isinstance(threshold, (int, float)) and 0 < float(threshold) < 1:
+        _SEMANTIC_THRESHOLD = float(threshold)
+
+    matcher = SemanticMatcher(backend=TfidfBackend())
+    matcher.fit(texts)
+    _PROTOTYPE_MATCHER = matcher
+    return matcher
+
+
+def build_semantic_matcher() -> "SemanticMatcher | None":
+    """对外暴露的匹配器构建入口（懒加载、进程内复用）
+
+    主管线在 ``main()`` 里调用一次，把返回值传给 :func:`classify_with_context`；
+    测试可直接用 ``build_semantic_matcher() is not None`` 判断兜底是否就绪。
+    """
+    return _load_prototype_matcher()
+
+
+# ──────────────────────────────────────────────
 # 分类
 # ──────────────────────────────────────────────
 
 
-def classify_speech_acts(text: str) -> list[dict]:
+def classify_speech_acts(text: str, matcher: "SemanticMatcher | None" = None) -> list[dict]:
     """对单条台词分类话语行为
 
     同一行为类型只保留置信度最高的一次匹配，避免多条规则命中同一类型时产生重复。
     使用 dict 存储最优结果，避免每次匹配都重建列表，时间复杂度从 O(n²) 降至 O(n)。
+
+    规则全部不命中时（含蓄表达、反讽、只有语气词），若传入 ``matcher``，
+    用 TF-IDF 余弦相似度在原型句库里找最近的句式，给一个**低置信度**标签
+    （上限 0.5），并标 ``source="semantic"`` 以便下游区分规则命中与语义近似。
+
+    Args:
+        text: 台词文本
+        matcher: 可选的语义匹配器（由 :func:`build_semantic_matcher` 构建）
     """
     best: dict[str, tuple[float, str]] = {}  # type → (confidence, label)
     for pattern, act_type, confidence, label in COMPILED_RULES:
@@ -149,7 +222,37 @@ def classify_speech_acts(text: str) -> list[dict]:
                 continue
             best[act_type] = (confidence, label)
 
-    return [{"type": act_type, "label": label, "confidence": conf} for act_type, (conf, label) in best.items()]
+    acts = [{"type": act_type, "label": label, "confidence": conf} for act_type, (conf, label) in best.items()]
+    if acts or matcher is None:
+        return acts
+
+    semantic = _semantic_fallback(text, matcher)
+    return [semantic] if semantic else []
+
+
+def _semantic_fallback(text: str, matcher: "SemanticMatcher") -> dict | None:
+    """用原型句相似度为无规则命中的台词补一个低置信度行为标签"""
+    if not text.strip():
+        return None
+    try:
+        results = matcher.search(text, top_k=1)
+    except (ValueError, ZeroDivisionError):  # 空语料/全 OOV：静默降级
+        return None
+    if not results:
+        return None
+    proto_text, score = results[0]
+    if score < _SEMANTIC_THRESHOLD:
+        return None
+    meta = _PROTOTYPE_META.get(proto_text)
+    if not meta:
+        return None
+    return {
+        "type": meta["type"],
+        "label": meta["label"],
+        # 语义近似最高只给 0.5：它说明「像这类行为」，不是规则级证据
+        "confidence": round(min(score * 0.6, 0.5), 2),
+        "source": "semantic",
+    }
 
 
 # ──────────────────────────────────────────────
@@ -160,6 +263,7 @@ def classify_speech_acts(text: str) -> list[dict]:
 def classify_with_context(
     lines: list[dict],
     window: int = 2,
+    matcher: "SemanticMatcher | None" = None,
 ) -> list[list[dict]]:
     """上下文感知的话语行为分类
 
@@ -169,6 +273,7 @@ def classify_with_context(
     Args:
         lines: annotated_lines 列表（每条含 text 和 context）
         window: 上下文窗口大小
+        matcher: 可选语义匹配器（规则未命中时兜底）
 
     Returns:
         每条台词的话语行为分类结果列表
@@ -181,7 +286,7 @@ def classify_with_context(
             results.append([])
             continue
 
-        acts = classify_speech_acts(text)
+        acts = classify_speech_acts(text, matcher)
 
         # 收集上下文中的行为类型
         prev_act_types: set[str] = set()
@@ -390,6 +495,7 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
     by_interlocutor: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     by_phase: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     lines_with_acts = 0
+    semantic_lines = 0
 
     for line in annotated_lines:
         # 只分析语音和剧情行
@@ -400,6 +506,8 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
         if not acts:
             continue
         lines_with_acts += 1
+        if any(act.get("source") == "semantic" for act in acts):
+            semantic_lines += 1
 
         ctx = line.get("context", {})
         situation = ctx.get("situation_type", "unknown")
@@ -407,6 +515,11 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
         phase = ctx.get("phase", "unknown")
 
         for act in acts:
+            # 语义兜底标签（source=semantic）只保留在行级，不进入画像：
+            # 它靠 TF-IDF 原型相似度得出，实测在中文短句上精度有限，
+            # 混进 global/by_* 的分布会让 detect_behavioral_patterns 生成假规则。
+            if act.get("source") == "semantic":
+                continue
             act_type = ACT_TYPE_ALIASES.get(act["type"], act["type"])
             global_dist[act_type] += 1
             by_situation[situation][act_type] += 1
@@ -425,6 +538,7 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
         "by_phase": {k: dict(v) for k, v in by_phase.items()},
         "total_acts": sum(global_dist.values()),
         "lines_with_acts": lines_with_acts,
+        "semantic_labeled_lines": semantic_lines,
     }
 
 
@@ -539,21 +653,34 @@ def main():
     parser = argparse.ArgumentParser(description="话语行为分析器")
     parser.add_argument("--context-json", required=True, help="context.json 路径")
     parser.add_argument("--output-profile", help="话语行为画像输出路径（默认不输出独立文件）")
+    parser.add_argument(
+        "--semantic",
+        action="store_true",
+        help="启用语义兜底（原型句相似度补标签）。默认关闭：TF-IDF 对中文短句的"
+        "区分力有限，实测会把「你会感染的」判成宽慰，混进生产数据反而降低可信度。"
+        "开启后语义标签只写进行级 speech_acts、置信度上限 0.5，且不进画像统计。",
+    )
     args = parser.parse_args()
 
     context = json.loads(read_text_utf8(args.context_json))
 
+    # 语义兜底（默认关闭，--semantic 显式开启）
+    matcher = build_semantic_matcher() if args.semantic else None
+
     # 分类话语行为（使用上下文感知分类）
     annotated_lines = context.get("annotated_lines", [])
-    context_results = classify_with_context(annotated_lines)
+    context_results = classify_with_context(annotated_lines, matcher=matcher)
 
+    semantic_count = 0
     for idx, line in enumerate(annotated_lines):
         if line.get("source") == "archive":
             continue
         if idx < len(context_results):
             line["speech_acts"] = context_results[idx]
         else:
-            line["speech_acts"] = classify_speech_acts(line["text"])
+            line["speech_acts"] = classify_speech_acts(line["text"], matcher)
+        if any(act.get("source") == "semantic" for act in line["speech_acts"]):
+            semantic_count += 1
 
     # 构建画像
     profile = build_speech_act_profile(context["annotated_lines"])
@@ -601,6 +728,7 @@ def main():
                 "success": True,
                 "total_acts": profile["total_acts"],
                 "lines_with_acts": profile["lines_with_acts"],
+                "semantic_fallback_lines": semantic_count,
                 "patterns_detected": len(patterns),
                 "top_acts": list(sorted(profile["global"].items(), key=lambda x: -x[1]))[:5],
             },

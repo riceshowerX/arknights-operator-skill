@@ -62,17 +62,20 @@ logger = setup_logging("context_annotator")
 try:
     from phase_inferrer import (
         PhaseInferenceResult,  # noqa: F401  (re-exported for downstream consumers)
+        PhaseProfile,
         generate_inference_report,
         infer_default_phase_for_operator,
         infer_phase_ensemble,
         infer_phase_from_content,  # noqa: F401  (对外保留的推断 API)
         infer_phase_from_content_cluster,  # noqa: F401  (对外保留的推断 API)
         infer_phase_from_faction,
+        infer_phase_profile,
     )
 
     HAS_PHASE_INFERRER = True
 except ImportError:
     HAS_PHASE_INFERRER = False
+    PhaseProfile = None  # type: ignore[assignment,misc]
 
 # 自动推断缓存（使用 lru_cache 限制大小，避免重复查询 PRTS）
 from functools import lru_cache as _lru_cache
@@ -146,32 +149,45 @@ def _infer_line_phase(
     text: str,
     default_phase: str = "unknown",
     all_texts: list[str] | None = None,
-) -> tuple[str, str, str]:
-    """单条台词的时期推断，返回 (phase, source, confidence)
+    profile: Any = None,
+) -> tuple[str, str, str, str]:
+    """单条台词的时期推断，返回 (phase, source, confidence, scope)
 
-    行级证据（正则 / 强时期标记 / 章节）优先；干员默认时期与语料聚类只作先验，
-    先验单独胜出时置信度一律 low —— 表示「归属」而非「证据」，供下游打折。
+    行级证据（正则 / 强时期标记 / 章节）优先；干员默认时期与语料聚类只作先验。
+    ``scope`` 说明结论粒度：
+      - ``line``   这条台词自身有证据
+      - ``corpus`` 只有角色级语料归属（档案时间线），不是这句台词的证据
+      - ``prior``  只有默认值/常量表分配
     """
     if HAS_PHASE_INFERRER:
-        result = infer_phase_ensemble(text, all_texts=all_texts, default_phase=default_phase)
+        result = infer_phase_ensemble(
+            text,
+            all_texts=all_texts,
+            default_phase=default_phase,
+            profile=profile,
+        )
         if result.phase != "unknown":
-            return result.phase, result.source, result.confidence
+            return result.phase, result.source, result.confidence, getattr(result, "phase_scope", "line")
 
     # 无 phase_inferrer（或全部失败）时的本地兜底
     for pattern, phase_id in PHASE_PATTERNS:
         if pattern.search(text):
-            return phase_id, "本地正则匹配", "high"
+            return phase_id, "本地正则匹配", "high", "line"
     for phase_id, keywords in PHASE_KEYWORDS.items():
         matched = [kw for kw in keywords if kw in text]
         if matched:
-            return phase_id, f"本地关键词匹配: {', '.join(matched)}", "medium"
+            return phase_id, f"本地关键词匹配: {', '.join(matched)}", "medium", "line"
     if default_phase and default_phase != "unknown":
-        return default_phase, f"默认时期({default_phase})", "low"
-    return "unknown", "所有推断方法均失败", "low"
+        return default_phase, f"默认时期({default_phase})", "low", "prior"
+    return "unknown", "所有推断方法均失败", "low", "prior"
 
 
 def annotate_voice_line(
-    line: dict[str, Any], index: int, default_phase: str = "unknown", all_voice_texts: list[str] | None = None
+    line: dict[str, Any],
+    index: int,
+    default_phase: str = "unknown",
+    all_voice_texts: list[str] | None = None,
+    profile: Any = None,
 ) -> dict[str, Any]:
     """标注单条语音行
 
@@ -179,6 +195,7 @@ def annotate_voice_line(
         default_phase: 当内容无法推断时期时使用的默认时期
             优先使用 phase_inferrer 自动推断
         all_voice_texts: 所有语音行文本（用于内容聚类 fallback）
+        profile: 角色级时期档案（档案时间线），用于语料归属兜底
     """
     # game_data_parser 输出字段名为 "label"，兼容旧格式 "title"
     title = line.get("label") or line.get("title", "")
@@ -201,7 +218,9 @@ def annotate_voice_line(
     situation = classify_situation_v2(title, text, interlocutor)
 
     # 推断时期 — 多证据融合（行级证据优先，干员默认时期/语料聚类只作先验）
-    phase, inference_source, inference_confidence = _infer_line_phase(text, default_phase, all_voice_texts)
+    phase, inference_source, inference_confidence, phase_scope = _infer_line_phase(
+        text, default_phase, all_voice_texts, profile
+    )
 
     result = {
         "id": f"V{index:03d}",
@@ -212,6 +231,7 @@ def annotate_voice_line(
             "phase": phase,
             "phase_source": inference_source,
             "phase_confidence": inference_confidence,
+            "phase_scope": phase_scope,
             "scene": title,
             "interlocutor": interlocutor,
             "preceding_event": "",
@@ -223,10 +243,13 @@ def annotate_voice_line(
     # 内部字段：推断记录（不输出到最终 JSON，仅用于报告）
     result["_inference_source"] = inference_source
     result["_inference_confidence"] = inference_confidence
+    result["_inference_scope"] = phase_scope
     return result
 
 
-def annotate_story_line(line: dict[str, Any], index: int, default_phase: str = "unknown") -> dict[str, Any]:
+def annotate_story_line(
+    line: dict[str, Any], index: int, default_phase: str = "unknown", profile: Any = None
+) -> dict[str, Any]:
     """标注单条剧情对话行
 
     剧情行自带 ``phase``（story_extractor 依据章节/场景推断）时以元数据为准，
@@ -238,8 +261,9 @@ def annotate_story_line(line: dict[str, Any], index: int, default_phase: str = "
         phase = metadata_phase
         phase_source = "剧情元数据(story_extractor)"
         phase_confidence = "high"
+        phase_scope = "line"
     else:
-        phase, phase_source, phase_confidence = _infer_line_phase(text, default_phase)
+        phase, phase_source, phase_confidence, phase_scope = _infer_line_phase(text, default_phase, None, profile)
 
     result = {
         "id": f"S{index:03d}",
@@ -250,6 +274,7 @@ def annotate_story_line(line: dict[str, Any], index: int, default_phase: str = "
             "phase": phase,
             "phase_source": phase_source,
             "phase_confidence": phase_confidence,
+            "phase_scope": phase_scope,
             "scene": line.get("scene", ""),
             "interlocutor": line.get("reply_to"),
             "preceding_event": "",
@@ -261,6 +286,7 @@ def annotate_story_line(line: dict[str, Any], index: int, default_phase: str = "
     }
     result["_inference_source"] = phase_source
     result["_inference_confidence"] = phase_confidence
+    result["_inference_scope"] = phase_scope
     return result
 
 
@@ -408,11 +434,12 @@ def _review_low_confidence_lines(
     annotated_lines: list[dict[str, Any]],
     input_fn: Callable[[str], str] = input,
 ) -> int:
-    """逐条复核低置信度的时期推断，返回用户修改的行数。
+    """逐条复核时期推断，返回用户修改的行数。
 
-    覆盖范围：语音行 **与剧情行**（排除档案）中 ``phase_confidence`` 为
-    low / unknown 的行 —— 既包含「只有干员默认时期先验」的归属行，也包含
-    剧情元数据缺失的行；high / medium 的行不打扰用户。
+    覆盖范围（排除档案）：
+      - ``phase_confidence`` 为 low / unknown 的行；
+      - ``phase_scope == "corpus"`` 的行 —— 即「按角色整体归属给的时期」，
+        这类行虽然标了 medium，但没有台词级证据，正是最该人工确认的一类。
 
     直接回车保留推断结果；输入 ``q`` 结束复核；输入时期 id 或中文名
     （``babel`` / ``巴别塔``）则覆盖该行并标记为用户确认。非交互环境
@@ -423,24 +450,30 @@ def _review_low_confidence_lines(
         ctx = line.get("context", {})
         return str(ctx.get("phase_confidence") or line.get("_inference_confidence") or "unknown")
 
+    def _scope_of(line: dict[str, Any]) -> str:
+        ctx = line.get("context", {})
+        return str(ctx.get("phase_scope") or line.get("_inference_scope") or "line")
+
     pending = [
         line
         for line in annotated_lines
-        if line.get("source") != "archive" and _confidence_of(line) in ("low", "unknown")
+        if line.get("source") != "archive"
+        and (_confidence_of(line) in ("low", "unknown") or _scope_of(line) == "corpus")
     ]
     if pending:
         print(
-            f"[interactive] 待复核 {len(pending)} 行（阶段置信度 low/unknown，{'/'.join(PHASE_ORDER)}）",
+            f"[interactive] 待复核 {len(pending)} 行（置信度 low/unknown 或语料级归属，可选 {'/'.join(PHASE_ORDER)}）",
             file=sys.stderr,
         )
 
     changed = 0
-    for line in pending:
+    total = len(pending)
+    for idx, line in enumerate(pending, start=1):
         ctx = line.get("context", {})
         prompt = (
-            f"[{line.get('id', '?')}] {line.get('source')} | "
+            f"[{idx}/{total}] [{line.get('id', '?')}] {line.get('source')} | "
             f"{line.get('source_detail') or ''} | {str(line.get('text', ''))[:40]}\n"
-            f"  当前时期={ctx.get('phase', 'unknown')}（{_confidence_of(line)}，"
+            f"  当前时期={ctx.get('phase', 'unknown')}（{_confidence_of(line)}/{_scope_of(line)}，"
             f"{str(ctx.get('phase_source', ''))[:40]}）。"
             "输入新时期（回车保留 / q 结束）: "
         )
@@ -459,8 +492,10 @@ def _review_low_confidence_lines(
         ctx["phase"] = phase_id
         ctx["phase_source"] = "用户复核确认"
         ctx["phase_confidence"] = "high"
+        ctx["phase_scope"] = "line"
         line["_inference_source"] = "用户复核确认"
         line["_inference_confidence"] = "high"
+        line["_inference_scope"] = "line"
         changed += 1
     return changed
 
@@ -541,12 +576,25 @@ def build_context_json(
     operator_name = operator_data.get("name_zh") or operator_data.get("name", "")
     default_phase = _get_default_phase(operator_name, operator_data)
 
+    # 角色级时期档案：档案时间线 + 现时锚点，用于语音行的语料归属
+    phase_profile = None
+    if HAS_PHASE_INFERRER:
+        phase_profile = infer_phase_profile(operator_data, default_phase=default_phase)
+        if phase_profile.primary_phase != "unknown":
+            logger.info(
+                "时期档案: %s → %s（%s，履历 %s）",
+                operator_name,
+                phase_profile.primary_phase,
+                phase_profile.confidence,
+                "→".join(phase_profile.candidates) or "-",
+            )
+
     # 收集所有语音行文本，用于内容聚类 fallback
     voice_texts = [vl.get("text", "") for vl in operator_data.get("voice_lines", [])]
 
     # 1. 标注语音
     for i, vl in enumerate(operator_data.get("voice_lines", [])):
-        result = annotate_voice_line(vl, i, default_phase, voice_texts)
+        result = annotate_voice_line(vl, i, default_phase, voice_texts, phase_profile)
         annotated_lines.append(result)
         inference_results.append(
             {
@@ -562,7 +610,7 @@ def build_context_json(
     for story_data in story_data_list:
         for line in story_data:
             if line.get("is_target"):
-                result = annotate_story_line(line, story_idx, default_phase)
+                result = annotate_story_line(line, story_idx, default_phase, phase_profile)
                 annotated_lines.append(result)
                 inference_results.append(
                     {
@@ -600,6 +648,7 @@ def build_context_json(
     source_dist: dict[str, int] = {}
     phase_dist: dict[str, int] = {}
     phase_confidence_dist: dict[str, int] = {}
+    phase_scope_dist: dict[str, int] = {}
     phase_source_dist: dict[str, int] = {}
     situation_dist: dict[str, int] = {}
     interlocutor_dist: dict[str, int] = {}
@@ -612,6 +661,8 @@ def build_context_json(
             phase_dist[phase] = phase_dist.get(phase, 0) + 1
             conf_key = line["context"].get("phase_confidence", "unknown")
             phase_confidence_dist[conf_key] = phase_confidence_dist.get(conf_key, 0) + 1
+            scope_key = line["context"].get("phase_scope", "line")
+            phase_scope_dist[scope_key] = phase_scope_dist.get(scope_key, 0) + 1
             source_key = line["context"].get("phase_source", "unknown")
             source_key = source_key.split(":")[0].split("[")[0].strip() or "unknown"
             phase_source_dist[source_key] = phase_source_dist.get(source_key, 0) + 1
@@ -638,6 +689,7 @@ def build_context_json(
         "source_url": operator_data.get("source_url", ""),
         "page_type": operator_data.get("page_type", ""),
         "timeline": timeline,
+        "phase_profile": phase_profile.to_dict() if phase_profile is not None else None,
         "annotated_lines": annotated_lines,
         "annotated_relations": [],  # 由升级后的 relationship_graph 填充
         "inference_report": inference_report,
@@ -649,6 +701,7 @@ def build_context_json(
             "source_distribution": source_dist,
             "phase_distribution": ordered_phase_dist,
             "phase_confidence_distribution": phase_confidence_dist,
+            "phase_scope_distribution": phase_scope_dist,
             "phase_source_distribution": phase_source_dist,
             "phase_low_confidence_ratio": round(phase_low_confidence / phase_total, 3),
             "situation_distribution": situation_dist,
@@ -692,7 +745,7 @@ def main() -> None:
         line.pop("_inference_confidence", None)
 
     # 添加 schema 版本号
-    context["schema_version"] = "1.0.0"
+    context["schema_version"] = "1.1.0"
 
     # 写入前进行 schema 校验
     validation_errors = validate_context(context)

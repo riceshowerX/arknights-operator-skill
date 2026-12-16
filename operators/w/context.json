@@ -23,51 +23,82 @@
       "summary": ""
     }
   ],
+  "phase_profile": {
+    "primary_phase": "rhodes",
+    "candidates": [
+      "babel",
+      "integration",
+      "chernobog",
+      "resurrected",
+      "rhodes"
+    ],
+    "confidence": "medium",
+    "source": "现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+    "scope": "corpus"
+  },
   "annotated_lines": [
     {
       "id": "V000",
-      "text": "我倒是想过无数种回到这里的可能性，看见她当日看见的这幅风景......可怎么也没想到会和你站在一起，这还真过分啊，“博士”。",
+      "text": "我倒是想过无数种回到这里的可能性，看见她当日看见的这幅风景……可怎么也没想到会和你站在一起，这还真过分啊，“博士”。",
       "source": "voice",
       "source_detail": "任命助理",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "任命助理",
         "interlocutor": "博士",
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V001",
-      "text": "问我去了哪里？不能说诶，凯尔希绕过了你直接给我下达了命令......你不信？好，你对她的信任真是令人信服呢。好啦，只是去挥霍了一下财产。衣服而已，已经检查过了，怎么，很意外吗？",
+      "text": "问我去了哪里？不能说诶，凯尔希绕过了你直接给我下达了命令……你不信？好，你对她的信任真是令人信服呢。好啦，只是去挥霍了一下财产。衣服而已，已经检查过了，怎么，很意外吗？",
       "source": "voice",
       "source_detail": "交谈1",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "交谈1",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.7
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V002",
-      "text": "有几个小干员总是会咬牙切齿地看着我，他们什么时候才会真的动手呢......凯尔希解释过？在忍耐？什么嘛，尊重个人欲望可是很重要的一件事哦，就让他们放开手做吧，我正无聊呢。",
+      "text": "有几个小干员总是会咬牙切齿地看着我，他们什么时候才会真的动手呢……凯尔希解释过？在忍耐？什么嘛，尊重个人欲望可是很重要的一件事哦，就让他们放开手做吧，我正无聊呢。",
       "source": "voice",
       "source_detail": "交谈2",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "交谈2",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V003",
@@ -75,29 +106,49 @@
       "source": "voice",
       "source_detail": "交谈3",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "交谈3",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.5
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V004",
-      "text": "拯救感染者？几乎所有卡兹戴尔的萨卡兹都是感染者，压迫和矛盾却多种多样......“拯救”具体来说能做到哪一步？连她一个萨卡兹都保护不好的凯尔希和现在的你，又打算怎么做？",
+      "text": "拯救感染者？几乎所有卡兹戴尔的萨卡兹都是感染者，压迫和矛盾却多种多样……“拯救”具体来说能做到哪一步？连她一个萨卡兹都保护不好的凯尔希和现在的你，又打算怎么做？",
       "source": "voice",
       "source_detail": "晋升后交谈1",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "晋升后交谈1",
         "interlocutor": "博士",
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.5
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V005",
@@ -105,14 +156,18 @@
       "source": "voice",
       "source_detail": "晋升后交谈2",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "晋升后交谈2",
         "interlocutor": "博士",
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V006",
@@ -120,14 +175,18 @@
       "source": "voice",
       "source_detail": "信赖提升后交谈1",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "信赖提升后交谈1",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "comfort"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V007",
@@ -135,44 +194,62 @@
       "source": "voice",
       "source_detail": "信赖提升后交谈2",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "信赖提升后交谈2",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "comfort"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V008",
-      "text": "{{DrName|前缀=Dr.",
+      "text": "博士，既然从没人对你提起，那当你回忆起那件事后你会作何反应，我相当感兴趣——别这么困惑，你只要先记住这个名字：特蕾西娅，对，特蕾西娅。",
       "source": "voice",
       "source_detail": "信赖提升后交谈3",
       "context": {
-        "phase": "early",
+        "phase": "babel",
+        "phase_source": "行内证据[强标记]: 强标记: 特蕾西娅 → babel",
+        "phase_confidence": "medium",
+        "phase_scope": "line",
         "scene": "信赖提升后交谈3",
-        "interlocutor": null,
+        "interlocutor": "博士",
         "preceding_event": "",
         "situation_type": "comfort"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "V009",
-      "text": "真是优哉游哉的呢，谁会想到有一天那个{{DrName",
+      "text": "真是优哉游哉的呢，谁会想到有一天那个博士会毫无防备地睡在这里……忘记了过去，你就这么轻松吗？",
       "source": "voice",
       "source_detail": "闲置",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "闲置",
         "interlocutor": null,
         "preceding_event": "",
-        "situation_type": "casual"
+        "situation_type": "reflection"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.7
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V010",
@@ -180,7 +257,10 @@
       "source": "voice",
       "source_detail": "干员报到",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "干员报到",
         "interlocutor": null,
         "preceding_event": "",
@@ -193,7 +273,8 @@
           "confidence": 0.8
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V011",
@@ -201,14 +282,24 @@
       "source": "voice",
       "source_detail": "观看作战记录",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "观看作战记录",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.7
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V012",
@@ -216,7 +307,10 @@
       "source": "voice",
       "source_detail": "精英化晋升1",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "精英化晋升1",
         "interlocutor": null,
         "preceding_event": "",
@@ -229,7 +323,8 @@
           "confidence": 0.9
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V013",
@@ -237,14 +332,18 @@
       "source": "voice",
       "source_detail": "精英化晋升2",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "精英化晋升2",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V014",
@@ -252,7 +351,10 @@
       "source": "voice",
       "source_detail": "编入队伍",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "编入队伍",
         "interlocutor": null,
         "preceding_event": "",
@@ -265,7 +367,8 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V015",
@@ -273,7 +376,10 @@
       "source": "voice",
       "source_detail": "任命队长",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "任命队长",
         "interlocutor": null,
         "preceding_event": "",
@@ -286,7 +392,8 @@
           "confidence": 0.85
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V016",
@@ -294,22 +401,29 @@
       "source": "voice",
       "source_detail": "行动出发",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "行动出发",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V017",
-      "text": "只要全部干掉就完事了吧？别想那么简单？那真麻烦啊......",
+      "text": "只要全部干掉就完事了吧？别想那么简单？那真麻烦啊……",
       "source": "voice",
       "source_detail": "行动开始",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "行动开始",
         "interlocutor": null,
         "preceding_event": "",
@@ -322,7 +436,8 @@
           "confidence": 0.75
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V018",
@@ -330,14 +445,18 @@
       "source": "voice",
       "source_detail": "选中干员1",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "选中干员1",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V019",
@@ -345,14 +464,18 @@
       "source": "voice",
       "source_detail": "选中干员2",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "选中干员2",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V020",
@@ -360,7 +483,10 @@
       "source": "voice",
       "source_detail": "部署1",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "部署1",
         "interlocutor": null,
         "preceding_event": "",
@@ -373,7 +499,8 @@
           "confidence": 0.85
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V021",
@@ -381,11 +508,14 @@
       "source": "voice",
       "source_detail": "部署2",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "部署2",
         "interlocutor": null,
         "preceding_event": "",
-        "situation_type": "casual"
+        "situation_type": "intimate"
       },
       "speech_acts": [
         {
@@ -394,7 +524,8 @@
           "confidence": 0.75
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V022",
@@ -402,14 +533,24 @@
       "source": "voice",
       "source_detail": "作战中1",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "作战中1",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.7
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V023",
@@ -417,14 +558,18 @@
       "source": "voice",
       "source_detail": "作战中2",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "作战中2",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V024",
@@ -432,14 +577,24 @@
       "source": "voice",
       "source_detail": "作战中3",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "作战中3",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "threat",
+          "label": "威胁",
+          "confidence": 0.82
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V025",
@@ -447,14 +602,18 @@
       "source": "voice",
       "source_detail": "作战中4",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "作战中4",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V026",
@@ -462,14 +621,18 @@
       "source": "voice",
       "source_detail": "完成高难行动",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "完成高难行动",
         "interlocutor": null,
         "preceding_event": "",
-        "situation_type": "casual"
+        "situation_type": "battle"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V027",
@@ -477,14 +640,18 @@
       "source": "voice",
       "source_detail": "3星结束行动",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "3星结束行动",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V028",
@@ -492,14 +659,24 @@
       "source": "voice",
       "source_detail": "非3星结束行动",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "非3星结束行动",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.5
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V029",
@@ -507,14 +684,18 @@
       "source": "voice",
       "source_detail": "行动失败",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "行动失败",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V030",
@@ -522,7 +703,10 @@
       "source": "voice",
       "source_detail": "进驻设施",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "进驻设施",
         "interlocutor": null,
         "preceding_event": "",
@@ -535,7 +719,8 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V031",
@@ -543,22 +728,29 @@
       "source": "voice",
       "source_detail": "戳一下",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "戳一下",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V032",
-      "text": "......哪边才是本来的你？",
+      "text": "……哪边才是本来的你？",
       "source": "voice",
       "source_detail": "信赖触摸",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "信赖触摸",
         "interlocutor": "博士",
         "preceding_event": "",
@@ -569,9 +761,15 @@
           "type": "evade",
           "label": "回避",
           "confidence": 0.7
+        },
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.5
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V033",
@@ -579,14 +777,18 @@
       "source": "voice",
       "source_detail": "标题",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "标题",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V034",
@@ -594,29 +796,48 @@
       "source": "voice",
       "source_detail": "新年祝福",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "新年祝福",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V035",
-      "text": "{{DrName|前缀=Dr.",
+      "text": "博士，今天你想为罗德岛带来什么？一如既往吗？",
       "source": "voice",
       "source_detail": "问候",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "问候",
-        "interlocutor": null,
+        "interlocutor": "博士",
         "preceding_event": "",
-        "situation_type": "casual"
+        "situation_type": "trust"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "invite",
+          "label": "邀请",
+          "confidence": 0.85
+        },
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.7
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V036",
@@ -624,14 +845,24 @@
       "source": "voice",
       "source_detail": "生日",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "生日",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.5
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "V037",
@@ -639,7 +870,10 @@
       "source": "voice",
       "source_detail": "周年庆典",
       "context": {
-        "phase": "early",
+        "phase": "rhodes",
+        "phase_source": "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）",
+        "phase_confidence": "medium",
+        "phase_scope": "corpus",
         "scene": "周年庆典",
         "interlocutor": null,
         "preceding_event": "",
@@ -652,7 +886,8 @@
           "confidence": 0.8
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "corpus"
     },
     {
       "id": "S000",
@@ -661,14 +896,24 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": null,
         "preceding_event": "",
         "situation_type": "casual"
       },
       "narration": [],
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.7
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "S001",
@@ -677,6 +922,9 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": "坚强的孩子",
         "preceding_event": "",
@@ -684,7 +932,8 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "S002",
@@ -693,6 +942,9 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": "坚强的孩子",
         "preceding_event": "",
@@ -700,7 +952,8 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "S003",
@@ -709,6 +962,9 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": "坚强的孩子",
         "preceding_event": "",
@@ -716,7 +972,8 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "S004",
@@ -725,14 +982,24 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": "坚强的孩子",
         "preceding_event": "",
         "situation_type": "casual"
       },
       "narration": [],
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.5
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "S005",
@@ -741,6 +1008,9 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": "孱弱的孩子",
         "preceding_event": "",
@@ -751,10 +1021,12 @@
         {
           "type": "evade",
           "label": "回避",
-          "confidence": 0.75
+          "confidence": 0.9,
+          "context_boost": "preceded_by_question"
         }
       ],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "S006",
@@ -763,6 +1035,9 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": null,
         "preceding_event": "",
@@ -770,7 +1045,8 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {}
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "S007",
@@ -779,14 +1055,25 @@
       "source_detail": "未标注场景",
       "context": {
         "phase": "babel",
+        "phase_source": "剧情元数据(story_extractor)",
+        "phase_confidence": "high",
+        "phase_scope": "line",
         "scene": "未标注场景",
         "interlocutor": "坚强的孩子",
         "preceding_event": "",
         "situation_type": "casual"
       },
       "narration": [],
-      "speech_acts": [],
-      "emotion": {}
+      "speech_acts": [
+        {
+          "type": "question",
+          "label": "发问",
+          "confidence": 0.82,
+          "context_boost": "follow_up_question"
+        }
+      ],
+      "emotion": {},
+      "_inference_scope": "line"
     },
     {
       "id": "A000",
@@ -835,7 +1122,7 @@
     },
     {
       "id": "A003",
-      "text": "造影检测结果显示，W的体内脏器轮廓模糊，可见异常阴影，循环系统内源石颗粒检测异常，有矿石病感染迹象，现阶段可确认为矿石病感染者。\n\n【体细胞与源石融合率】 14%\n雇佣兵W有明显的感染迹象。缺乏进一步检查。\n\n【血液源石结晶密度】0.29u/L\n因常年在卡兹戴尔地区活动，并毫不节制地滥用源石军工制品，雇佣兵W的感染情况不容乐观。但其本人从未有身为感染者的自觉，又或者，对于大部分萨卡兹而言，他们早已习惯了这种备受煎熬的双重身份。\n\n你们都知道，W的性格非常糟糕，即使与罗德岛合作之后，她也从来没有配合过我们的检查——是检查，不是治疗。说真的，我知道没有太多人愿意照顾她，只是出于医疗干员的身份负一份责任而已。就算这样，那个魔族也从来不懂好好听人说话，她总是说什么“不想帮我就不要勉强帮我啦”、“我都对你们的人出过手，何必为难自己呢”之类的，废话！这我当然知道，但是......但是一码归一码，现在立刻把她给我带回来！\n——某位医疗部门负责人",
+      "text": "造影检测结果显示，W的体内脏器轮廓模糊，可见异常阴影，循环系统内源石颗粒检测异常，有矿石病感染迹象，现阶段可确认为矿石病感染者。\n\n【体细胞与源石融合率】 14%\n雇佣兵W有明显的感染迹象。缺乏进一步检查。\n\n【血液源石结晶密度】0.29u/L\n因常年在卡兹戴尔地区活动，并毫不节制地滥用源石军工制品，雇佣兵W的感染情况不容乐观。但其本人从未有身为感染者的自觉，又或者，对于大部分萨卡兹而言，他们早已习惯了这种备受煎熬的双重身份。\n\n你们都知道，W的性格非常糟糕，即使与罗德岛合作之后，她也从来没有配合过我们的检查——是检查，不是治疗。说真的，我知道没有太多人愿意照顾她，只是出于医疗干员的身份负一份责任而已。就算这样，那个魔族也从来不懂好好听人说话，她总是说什么“不想帮我就不要勉强帮我啦”、“我都对你们的人出过手，何必为难自己呢”之类的，废话！这我当然知道，但是……但是一码归一码，现在立刻把她给我带回来！\n——某位医疗部门负责人",
       "source": "archive",
       "source_detail": "档案#4",
       "context": {
@@ -850,7 +1137,7 @@
     },
     {
       "id": "A004",
-      "text": "在卡兹戴尔战乱时期，W曾隶属于卡兹戴尔某支独立雇佣兵小队。该队伍曾频繁袭击拉特兰商旅队伍并因此闻名，队伍中的很多人都曾收缴过守护铳作为战利品。而在卡兹戴尔臭名昭著的地下黑市疤痕商场中，经过正式仪式而被授予的守护铳往往能卖到很高的价钱。W本人至今仍收藏有多把守护铳，为了避免这样的“藏品”引起舰内部分拉特兰干员的抵触情绪，在登记后作为违禁品被收缴。而其本人常用的多种武器之中，也有一把有着明显改造痕迹的爆炸物发射装置，其来源......根据综合考量，不予深究。\n在战乱结束后，W以雇佣兵身份接受整合运动领袖塔露拉的邀请，成为整合运动的帮凶之一。再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今。综上所述，可以认为我们对W在卡兹戴尔内战期间的具体立场、加入并迅速背叛整合运动的动机、与罗德岛合作的目的都无从得知。有关卡兹戴尔内战早期，以及加入整合运动后这两个时间点的行动履历则是完全空白，考虑到W如今仍以萨卡兹雇佣兵的身份行事，以及其在整合运动事件中的所作所为，我们建议任何普通干员都尽量与W保持距离，并敦促各个部门谨慎对待这些危险的合作者。\n【权限记录】\n让普通的文员来负责W？实在是有点难为人，他们不知道的事情也太多了。不过既然是老相识，还是让我亲自下场吧。\n好啦好啦，光是W几乎不用待在船上这一点，我们就该好好庆幸一番了。其他人只是对她感觉到讨厌啦，恐怖啦，但哪有那么简单呢？我是说，她哪有那么复杂呢？要是见过她以前的样子，你就知道该怎么和这种疯子相处。如果她没点什么本事，怎么从塔露拉手里把那些萨卡兹雇佣兵彻底独立出来呢？没关系，就算她敢闹出点什么事儿，也有凯尔希医生看着嘛。\n但是，她的确是个应该远离的对象。特别对咱们这么多不谙世事的可爱干员来说，W的刺激性还是太强了一些。更别提咱们那些精英干员......在酒精作用下和W摩擦出一点小火花然后炸掉咱们半艘船，不，说不定整艘船，这种事情真的不要发生比较好，我认真的。\n最后，请记住，我们人事部绝不会轻易让不安定分子加入罗德岛，毕竟是工作条款里最重要的一条嘛。所以，要么是情况已经足够危险，要么是......我们本来就知根知底。现在，二者皆有，你说对吧？\n——■■■",
+      "text": "在卡兹戴尔战乱时期，W曾隶属于卡兹戴尔某支独立雇佣兵小队。该队伍曾频繁袭击拉特兰商旅队伍并因此闻名，队伍中的很多人都曾收缴过守护铳作为战利品。而在卡兹戴尔臭名昭著的地下黑市疤痕商场中，经过正式仪式而被授予的守护铳往往能卖到很高的价钱。W本人至今仍收藏有多把守护铳，为了避免这样的“藏品”引起舰内部分拉特兰干员的抵触情绪，在登记后作为违禁品被收缴。而其本人常用的多种武器之中，也有一把有着明显改造痕迹的爆炸物发射装置，其来源……根据综合考量，不予深究。\n在战乱结束后，W以雇佣兵身份接受整合运动领袖塔露拉的邀请，成为整合运动的帮凶之一。再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今。综上所述，可以认为我们对W在卡兹戴尔内战期间的具体立场、加入并迅速背叛整合运动的动机、与罗德岛合作的目的都无从得知。有关卡兹戴尔内战早期，以及加入整合运动后这两个时间点的行动履历则是完全空白，考虑到W如今仍以萨卡兹雇佣兵的身份行事，以及其在整合运动事件中的所作所为，我们建议任何普通干员都尽量与W保持距离，并敦促各个部门谨慎对待这些危险的合作者。\n【权限记录】\n让普通的文员来负责W？实在是有点难为人，他们不知道的事情也太多了。不过既然是老相识，还是让我亲自下场吧。\n好啦好啦，光是W几乎不用待在船上这一点，我们就该好好庆幸一番了。其他人只是对她感觉到讨厌啦，恐怖啦，但哪有那么简单呢？我是说，她哪有那么复杂呢？要是见过她以前的样子，你就知道该怎么和这种疯子相处。如果她没点什么本事，怎么从塔露拉手里把那些萨卡兹雇佣兵彻底独立出来呢？没关系，就算她敢闹出点什么事儿，也有凯尔希医生看着嘛。\n但是，她的确是个应该远离的对象。特别对咱们这么多不谙世事的可爱干员来说，W的刺激性还是太强了一些。更别提咱们那些精英干员……在酒精作用下和W摩擦出一点小火花然后炸掉咱们半艘船，不，说不定整艘船，这种事情真的不要发生比较好，我认真的。\n最后，请记住，我们人事部绝不会轻易让不安定分子加入罗德岛，毕竟是工作条款里最重要的一条嘛。所以，要么是情况已经足够危险，要么是……我们本来就知根知底。现在，二者皆有，你说对吧？\n——■■■",
       "source": "archive",
       "source_detail": "档案#5",
       "context": {
@@ -880,7 +1167,7 @@
     },
     {
       "id": "A006",
-      "text": "W与她的队伍在罗德岛内依旧保持独立，考虑到萨卡兹雇佣兵的特殊性，W极少驻扎在罗德岛本舰。偶尔能在本舰见到她，都会引起不小的骚动。\nW的性格恶劣已经不需要再复述了，除了凯尔希医生和博士，她几乎不把任何人放在眼里。上一次回到本舰述职的时候，甚至差点和两位精英干员打起来......起因？W的挑衅，当然了。她甚至都不是故意的，那个态度就足够引发战争了，她丝毫不尊重那些牺牲者——更何况其中有一些人，本来就和她脱不开干系！这个没血没泪的魔族！\n哦，对了，还有阿米娅。\n阿米娅似乎对W不是很熟悉，W也对阿米娅没什么印象的样子，但是，W会听阿米娅的话。很奇怪？我们都这么觉得。尽管会一边抱怨，一边嫌弃，甚至会无视命令以自己的判断行事，可从汇报结果上而言，W都完成了阿米娅交代的事情。就好像......W在阿米娅身上期待着什么，但我觉得这不是什么好事。\n还有一件事，我不确定这件事是不是我想多了，头儿也让我不要继续监视下去——\n但是W她偶尔会站在一些空着的房间面前......发呆。也偶尔，会看着正在应付各种杂务的阿米娅。对，就那么看着。\n她会想什么呢？如果是危险的事情，我们一定要注意防范，这种可能性很高。\n毕竟W她......那些时候，都没有在笑。",
+      "text": "W与她的队伍在罗德岛内依旧保持独立，考虑到萨卡兹雇佣兵的特殊性，W极少驻扎在罗德岛本舰。偶尔能在本舰见到她，都会引起不小的骚动。\nW的性格恶劣已经不需要再复述了，除了凯尔希医生和博士，她几乎不把任何人放在眼里。上一次回到本舰述职的时候，甚至差点和两位精英干员打起来……起因？W的挑衅，当然了。她甚至都不是故意的，那个态度就足够引发战争了，她丝毫不尊重那些牺牲者——更何况其中有一些人，本来就和她脱不开干系！这个没血没泪的魔族！\n哦，对了，还有阿米娅。\n阿米娅似乎对W不是很熟悉，W也对阿米娅没什么印象的样子，但是，W会听阿米娅的话。很奇怪？我们都这么觉得。尽管会一边抱怨，一边嫌弃，甚至会无视命令以自己的判断行事，可从汇报结果上而言，W都完成了阿米娅交代的事情。就好像……W在阿米娅身上期待着什么，但我觉得这不是什么好事。\n还有一件事，我不确定这件事是不是我想多了，头儿也让我不要继续监视下去——\n但是W她偶尔会站在一些空着的房间面前……发呆。也偶尔，会看着正在应付各种杂务的阿米娅。对，就那么看着。\n她会想什么呢？如果是危险的事情，我们一定要注意防范，这种可能性很高。\n毕竟W她……那些时候，都没有在笑。",
       "source": "archive",
       "source_detail": "档案#7",
       "context": {
@@ -895,9 +1182,24 @@
     },
     {
       "id": "A007",
-      "text": "【权限记录】\n博士，想必您也发现了，W与罗德岛之间......甚至与您的过去，都有一些关系。\n当炎客那样的萨卡兹都出现在罗德岛的时候，我就预料到会有这么一天。很神奇，从卡兹戴尔到乌萨斯，再到龙门，再到如今，甚至是往后，我们一路前行，最后却又会遇见最开始的那些人和事，以及他们留下的深远影响。我再一次认识到，有些事是无法避免，也无法逃避的。我找凯尔希女士和阿米娅都聊过，甚至还带了一大堆零食去贿赂过可露希尔，大家的看法都不同。\n我拜托了■■■让我找博士你谈一谈，虽然您已经不认识我了，但我觉得还是有必要找您聊一聊。嗯。您只需要继续把我当做......一个萨卡兹锅炉工就好。\n我想说的是W。我认识W很久了。在殿下还在的时候......W有和你提起过吗？殿下的事。本来这在我们这些“老员工”之间是绝对不能提起的话题，并不是想要刻意瞒着您哦，博士。单纯的，只是我们自己都不愿意面对那个过去。凯尔希女士......她当然知道所有事情。嗯？放心吧，我也是和凯尔希女士打过招呼才来找您的。有些事我做不到像凯尔希女士那样想那么周全，我只是想来找您聊聊。\n说回W，她从过去开始，就是个只知道跟在殿下后面，也只对殿下唯命是从的孩子。就算是当时在一起的萨卡兹，知道W的人也并不多。当时的阿米娅？W应该不会和阿米娅有什么交集，毕竟她是雇佣兵身份加入的，嬉皮笑脸，玩世不恭，不择手段。我呢，当时也只是个锅炉工，从来没上过战场——呃？对，我这一身都只是勤苦工作锻炼出来的......扳手腕赢了那位精英干员也只是偶然......我完全没有上过战场。我不知道那些战士眼里，W是个多么极端而不知所谓的不安定分子，我没见过战场上的她，我只见过任务归来之后，远远跟在殿下后面又不敢擅自僭越去打招呼的她。在我看来，她只是在追寻殿下。追着殿下的理想，追着殿下的光芒，和当初在那里的每一个萨卡兹都一样。\n现在的W变了。罗德岛上认识W的人其实并不少。但W认识的人，却大都不在了。她......她伪装的太深，太久。她本来有几个同伴，嗯，就算她那个性格，也是需要同伴互相辅佐的。之前她们都和我们并肩作战过，虽然时日不长，但如果她的同伴们还能在她身边的话，说不定还能稍微帮她一把。现在能帮她的也许一个人都没有了，对，我们都做不到。凯尔希女士，博士您，都做不到，也许也没人想这么做吧，我理解。但不该是一件理所当然的事情。\n我们都想知道W到底想要什么，想做什么。在她的眼里，罗德岛究竟只是个幻影，还是一个全新的承载了过去的未来，这件事很重要，对每一个心里还有着那些过往的人而言，都很重要。甚至包括阿米娅，和凯尔希女士。这也关系到W日后到底会怎么处理她和罗德岛，和凯尔希女士，和阿米娅，和您的关系。\n嗯？啊。之所以特地来和您聊这些，原因也挺简单的，您记不得过去的事儿了，但是过去的人却一个接一个出现在您面前，有信任，有不信任，我觉得博士您也怪难办的......哈哈，说来惭愧，我一个锅炉工可没面子来担心罗德岛的博士，真不好意思。\n凯尔希女士和阿米娅也许能把博士您照顾的很好，也能让罗德岛继续稳定地运作下去，但W实在是......太与众不同了。无论是她对您，还是您对她，我都希望二位能冷静一点，不要操之过急。\n本来，这些话应该是阿米娅或者凯尔希女士来找您说的吧，至少也该是■■■亲自来，大家默许了我的自作主张，其实我也有些忐忑来着。\n我只是一个普普通通萨卡兹。不能操纵那么疯狂的法术，不会使用巨大的剑和斧，说不定还会砸到自己的脚。我只会负责好自己的工作。我只希望......罗德岛还能安然无恙的在这片大地上前进，仅此而已。\n嗯？您也有问题要问我？特蕾西娅？您......从哪儿听说这个名字的？\n......特蕾西娅吗。\n也许离您真正面对过去的时日，也不远了吧。",
+      "text": "【权限记录】\n博士，想必您也发现了，W与罗德岛之间……甚至与您的过去，都有一些关系。\n当炎客那样的萨卡兹都出现在罗德岛的时候，我就预料到会有这么一天。很神奇，从卡兹戴尔到乌萨斯，再到龙门，再到如今，甚至是往后，我们一路前行，最后却又会遇见最开始的那些人和事，以及他们留下的深远影响。我再一次认识到，有些事是无法避免，也无法逃避的。我找凯尔希女士和阿米娅都聊过，甚至还带了一大堆零食去贿赂过可露希尔，大家的看法都不同。\n我拜托了■■■让我找博士你谈一谈，虽然您已经不认识我了，但我觉得还是有必要找您聊一聊。嗯。您只需要继续把我当做……一个萨卡兹锅炉工就好。\n我想说的是W。我认识W很久了。在殿下还在的时候……W有和你提起过吗？殿下的事。本来这在我们这些“老员工”之间是绝对不能提起的话题，并不是想要刻意瞒着您哦，博士。单纯的，只是我们自己都不愿意面对那个过去。凯尔希女士……她当然知道所有事情。嗯？放心吧，我也是和凯尔希女士打过招呼才来找您的。有些事我做不到像凯尔希女士那样想那么周全，我只是想来找您聊聊。\n说回W，她从过去开始，就是个只知道跟在殿下后面，也只对殿下唯命是从的孩子。就算是当时在一起的萨卡兹，知道W的人也并不多。当时的阿米娅？W应该不会和阿米娅有什么交集，毕竟她是雇佣兵身份加入的，嬉皮笑脸，玩世不恭，不择手段。我呢，当时也只是个锅炉工，从来没上过战场——呃？对，我这一身都只是勤苦工作锻炼出来的……扳手腕赢了那位精英干员也只是偶然……我完全没有上过战场。我不知道那些战士眼里，W是个多么极端而不知所谓的不安定分子，我没见过战场上的她，我只见过任务归来之后，远远跟在殿下后面又不敢擅自僭越去打招呼的她。在我看来，她只是在追寻殿下。追着殿下的理想，追着殿下的光芒，和当初在那里的每一个萨卡兹都一样。\n现在的W变了。罗德岛上认识W的人其实并不少。但W认识的人，却大都不在了。她……她伪装的太深，太久。她本来有几个同伴，嗯，就算她那个性格，也是需要同伴互相辅佐的。之前她们都和我们并肩作战过，虽然时日不长，但如果她的同伴们还能在她身边的话，说不定还能稍微帮她一把。现在能帮她的也许一个人都没有了，对，我们都做不到。凯尔希女士，博士您，都做不到，也许也没人想这么做吧，我理解。但不该是一件理所当然的事情。\n我们都想知道W到底想要什么，想做什么。在她的眼里，罗德岛究竟只是个幻影，还是一个全新的承载了过去的未来，这件事很重要，对每一个心里还有着那些过往的人而言，都很重要。甚至包括阿米娅，和凯尔希女士。这也关系到W日后到底会怎么处理她和罗德岛，和凯尔希女士，和阿米娅，和您的关系。\n嗯？啊。之所以特地来和您聊这些，原因也挺简单的，您记不得过去的事儿了，但是过去的人却一个接一个出现在您面前，有信任，有不信任，我觉得博士您也怪难办的……哈哈，说来惭愧，我一个锅炉工可没面子来担心罗德岛的博士，真不好意思。\n凯尔希女士和阿米娅也许能把博士您照顾的很好，也能让罗德岛继续稳定地运作下去，但W实在是……太与众不同了。无论是她对您，还是您对她，我都希望二位能冷静一点，不要操之过急。\n本来，这些话应该是阿米娅或者凯尔希女士来找您说的吧，至少也该是■■■亲自来，大家默许了我的自作主张，其实我也有些忐忑来着。\n我只是一个普普通通萨卡兹。不能操纵那么疯狂的法术，不会使用巨大的剑和斧，说不定还会砸到自己的脚。我只会负责好自己的工作。我只希望……罗德岛还能安然无恙的在这片大地上前进，仅此而已。\n嗯？您也有问题要问我？特蕾西娅？您……从哪儿听说这个名字的？\n……特蕾西娅吗。\n也许离您真正面对过去的时日，也不远了吧。",
       "source": "archive",
       "source_detail": "档案#8",
+      "context": {
+        "phase": "unknown",
+        "scene": "档案",
+        "interlocutor": null,
+        "preceding_event": "",
+        "situation_type": "casual"
+      },
+      "speech_acts": [],
+      "emotion": {}
+    },
+    {
+      "id": "A008",
+      "text": "“你果然……”\n“死亡也是欺诈的有效手段，之所以逃出来来见你，也是他的主意，仅此而已。”\n“那什么时候我们也可以去维多利亚？别让那个篡位者等太久了。”\n“维多利亚的情况比你想的复杂得多，我们只知道特雷西斯的那部分事情，不是吗？”\n“这还不够吗？”\n“对你来说，也许够了，对罗德岛来说，远远不够。你想让所有人陪你去送命吗？”\n“行吧，行吧……我看你也是一副跃跃欲试的样子，我还以为……哦，你只是在想怎么去帮他？”\n“安静待着吧，还没到时候。”\n“嚯……也就是说？”\n“……”\n“也是啦，毕竟只是待在罗德岛都能看出伦蒂尼姆的一些端倪嘛，凯尔希怎么会没有准备呢？”\n“你做了很多调查，当然会这样，你也和‘博士’相处得很愉快。”\n“你很好奇吗？”\n“并不好奇，如果有可能，我还会去找阿斯卡纶。”\n“你要亲自去罗德岛？”\n“没错，我期待你下一步会怎么做，最好别死在维多利亚之外。我们还有很多事没有解决。”\n“没关系啦，放心好了，迟早有一天，我们会解决所有事情的。”\n“哼……你最好能做到，我拭目以待。”",
+      "source": "archive",
+      "source_detail": "档案#9",
       "context": {
         "phase": "unknown",
         "scene": "档案",
@@ -924,60 +1226,68 @@
         "V037"
       ],
       "contexts": [
-        "问我去了哪里？不能说诶，凯尔希绕过了你直接给我下达了命令......你不信？好，你对她的信任真是令人信服呢。好啦，只是去挥霍了一下财产。衣服而已，已经检查过了，怎么，很意外吗？",
-        "有几个小干员总是会咬牙切齿地看着我，他们什么时候才会真的动手呢......凯尔希解释过？在忍耐？什么嘛，尊重个人欲望可是很重要的一件事哦，就让他们放开手做吧，我正无聊呢。"
+        "问我去了哪里？不能说诶，凯尔希绕过了你直接给我下达了命令……你不信？好，你对她的信任真是令人信服呢。好啦，只是去挥霍了一下财产。衣服而已，已经检查过了，怎么，很意外吗？",
+        "有几个小干员总是会咬牙切齿地看着我，他们什么时候才会真的动手呢……凯尔希解释过？在忍耐？什么嘛，尊重个人欲望可是很重要的一件事哦，就让他们放开手做吧，我正无聊呢。"
       ],
       "phases": {
-        "early": {
+        "rhodes": {
           "confidence": "medium",
           "source_count": 5
         }
       },
-      "trajectory": "仅在early时期出现后消失"
+      "trajectory": "在rhodes时期新出现"
     },
     {
       "from": "W",
       "to": "博士",
       "type": "dialogue",
       "confidence": "high",
-      "strength": 0.47,
+      "strength": 0.55,
       "sources": [
         "V000",
         "V004",
         "V005",
-        "V032"
+        "V008",
+        "V032",
+        "V035"
       ],
       "contexts": [
-        "我倒是想过无数种回到这里的可能性，看见她当日看见的这幅风景......可怎么也没想到会和你站在一起，这还真过分啊，“博士”。",
-        "拯救感染者？几乎所有卡兹戴尔的萨卡兹都是感染者，压迫和矛盾却多种多样......“拯救”具体来说能做到哪一步？连她一个萨卡兹都保护不好的凯尔希和现在的你，又打算怎么做？"
+        "我倒是想过无数种回到这里的可能性，看见她当日看见的这幅风景……可怎么也没想到会和你站在一起，这还真过分啊，“博士”。",
+        "拯救感染者？几乎所有卡兹戴尔的萨卡兹都是感染者，压迫和矛盾却多种多样……“拯救”具体来说能做到哪一步？连她一个萨卡兹都保护不好的凯尔希和现在的你，又打算怎么做？"
       ],
       "phases": {
-        "early": {
+        "rhodes": {
           "confidence": "high",
-          "source_count": 4
+          "source_count": 5
+        },
+        "babel": {
+          "confidence": "low",
+          "source_count": 1
         }
       },
-      "trajectory": "仅在early时期出现后消失；同时early时期为mention"
+      "trajectory": "从babel到rhodes逐步强化；同时rhodes时期为mention"
     },
     {
       "from": "W",
       "to": "博士",
       "type": "mention",
       "confidence": "low",
-      "strength": 0.2,
+      "strength": 0.28,
       "sources": [
+        "V009",
         "V036"
       ],
       "contexts": [
+        "真是优哉游哉的呢，谁会想到有一天那个博士会毫无防备地睡在这里……忘记了过去，你就这么轻松吗？",
         "是今天吧？罗德岛博士的详细资料，这么容易就能被我偷到手，你们的防护系统和我三岁时搓出来的炸弹一样糟糕啊。而且你居然在过生日哎？听到了几首充满爱意的生日歌啊？"
       ],
       "phases": {
-        "early": {
+        "rhodes": {
           "confidence": "low",
-          "source_count": 1
+          "source_count": 2
         }
       },
-      "trajectory": "仅在early时期出现后消失；同时early时期为dialogue"
+      "trajectory": "在rhodes时期新出现；同时babel时期为dialogue、rhodes时期为dialogue"
     },
     {
       "from": "W",
@@ -1002,7 +1312,7 @@
           "source_count": 5
         }
       },
-      "trajectory": "在babel时期新出现"
+      "trajectory": "仅在babel时期出现后消失"
     },
     {
       "from": "W",
@@ -1022,7 +1332,27 @@
           "source_count": 1
         }
       },
-      "trajectory": "在babel时期新出现"
+      "trajectory": "仅在babel时期出现后消失"
+    },
+    {
+      "from": "W",
+      "to": "特蕾西娅",
+      "type": "mention",
+      "confidence": "low",
+      "strength": 0.2,
+      "sources": [
+        "V008"
+      ],
+      "contexts": [
+        "博士，既然从没人对你提起，那当你回忆起那件事后你会作何反应，我相当感兴趣——别这么困惑，你只要先记住这个名字：特蕾西娅，对，特蕾西娅。"
+      ],
+      "phases": {
+        "babel": {
+          "confidence": "low",
+          "source_count": 1
+        }
+      },
+      "trajectory": "仅在babel时期出现后消失"
     },
     {
       "from": "W",
@@ -1039,59 +1369,118 @@
         "这里还真是什么人都有啊。比起过去，奇怪的家伙更多了。啊，别误会，那些人的想法我完全不在乎，只是，阿米娅做得似乎还不错，至少她也努力想成为那个人的样子，我还不算讨厌。"
       ],
       "phases": {
-        "early": {
+        "rhodes": {
           "confidence": "low",
           "source_count": 2
         }
       },
-      "trajectory": "仅在early时期出现后消失"
+      "trajectory": "在rhodes时期新出现"
+    },
+    {
+      "from": "阿米娅",
+      "to": "博士",
+      "type": "affection",
+      "confidence": "low",
+      "strength": 0.0,
+      "sources": [
+        "context:global"
+      ],
+      "contexts": [
+        "啊，别误会，那些人的想法我完全不在乎，只是，阿米娅做得似乎还不错，至少她也努力想成为那个人的样子，我还不算讨厌"
+      ],
+      "phases": {
+        "rhodes": {
+          "confidence": "low",
+          "source_count": 1
+        }
+      },
+      "trajectory": "在rhodes时期新出现"
+    },
+    {
+      "from": "阿米娅",
+      "to": "特蕾西娅",
+      "type": "affection",
+      "confidence": "low",
+      "strength": 0.0,
+      "sources": [
+        "context:global"
+      ],
+      "contexts": [
+        "啊，别误会，那些人的想法我完全不在乎，只是，阿米娅做得似乎还不错，至少她也努力想成为那个人的样子，我还不算讨厌"
+      ]
     }
   ],
   "inference_report": {
-    "total_lines": 38,
+    "total_lines": 46,
     "phase_distribution": {
-      "early": 38
+      "rhodes": 37,
+      "babel": 9
     },
     "source_distribution": {
-      "内容聚类: early (8/11 次匹配, 关键词: 佣兵, 雇佣兵, 感染者, 战场, 撤退)": 38
+      "语料归属(档案时间线): 现时描述「再之后，W单方面撕毁了与整合运动的合作，转而与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）": 37,
+      "行内证据[强标记]: 强标记: 特蕾西娅 → babel": 1,
+      "剧情元数据(story_extractor)": 8
     },
     "confidence_distribution": {
-      "medium": 38
+      "medium": 38,
+      "high": 8
     },
     "unknown_pct": 0.0,
     "suggestions": []
   },
   "situation_distribution": {
-    "casual": 50,
-    "comfort": 4
+    "casual": 47,
+    "comfort": 4,
+    "reflection": 1,
+    "intimate": 1,
+    "battle": 1,
+    "trust": 1
   },
   "interlocutor_distribution": {
-    "博士": 4,
-    "unknown": 44,
+    "博士": 6,
+    "unknown": 43,
     "坚强的孩子": 5,
     "孱弱的孩子": 1
   },
   "stats": {
-    "total_lines": 54,
+    "total_lines": 55,
     "source_distribution": {
       "voice": 38,
       "story": 8,
-      "archive": 8
+      "archive": 9
     },
     "phase_distribution": {
-      "early": 38,
-      "babel": 8
+      "babel": 9,
+      "rhodes": 37
     },
+    "phase_confidence_distribution": {
+      "medium": 38,
+      "high": 8
+    },
+    "phase_scope_distribution": {
+      "corpus": 37,
+      "line": 9
+    },
+    "phase_source_distribution": {
+      "语料归属(档案时间线)": 37,
+      "行内证据": 1,
+      "剧情元数据(story_extractor)": 8
+    },
+    "phase_low_confidence_ratio": 0.0,
     "situation_distribution": {
-      "casual": 50,
-      "comfort": 4
+      "casual": 47,
+      "comfort": 4,
+      "reflection": 1,
+      "intimate": 1,
+      "battle": 1,
+      "trust": 1
     },
     "interlocutor_distribution": {
-      "博士": 4,
-      "unknown": 44,
+      "博士": 6,
+      "unknown": 43,
       "坚强的孩子": 5,
       "孱弱的孩子": 1
     }
   },
-  "schema_version": "1.0.0"
+  "schema_version": "1.1.0"
 }

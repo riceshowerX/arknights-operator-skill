@@ -15,17 +15,24 @@ import re
 # 时期相关常量
 # ──────────────────────────────────────────────
 
-# 已知的时期列表（按时序排列）
-# 注意：一次「只插入、不改已有项相对序」的扩展（H-5）。
-#   - 既有 3 项 early → babel → resurrected 的相对顺序保持不变；
-#   - 新增 integration（整合运动）、chernobog（切尔诺伯格）、rhodes（罗德岛）。
-# PHASE_LABEL_MAP 早就能产出 6 个 id，此前 PHASE_ORDER 只有 3 项，
-# 导致时期排序失真、关系演变方向可能反。
+# 已知的时期列表（按**剧情时序**排列）
+#
+# v3.8.0 修正：旧顺序把 integration（整合运动）与 chernobog（切尔诺伯格）
+# 排在 babel（巴别塔）之前，与剧情相反 —— 卡兹戴尔内战/巴别塔时期（约 1080s–1090s）
+# 早于切尔诺伯格事件与整合运动（1096–1097），后者又早于维多利亚篇（1098）。
+# 时期顺序错会导致 compute_relation_trajectories 把关系演变方向判反。
+#
+#   early        无更细线索的早期（卡兹戴尔战乱前 / 章节映射缺失时的兜底）
+#   babel        巴别塔时期（特蕾西娅在世、卡兹戴尔内战）
+#   integration  整合运动时期（1096–1097，塔露拉麾下）
+#   chernobog    切尔诺伯格事件 / 龙门（主线 0–3、7 章）
+#   resurrected  维多利亚篇（1098，伦蒂尼姆）
+#   rhodes       罗德岛现时（主线之后的角色当前状态）
 PHASE_ORDER: list[str] = [
     "early",
+    "babel",
     "integration",
     "chernobog",
-    "babel",
     "resurrected",
     "rhodes",
 ]
@@ -77,15 +84,23 @@ PHASE_KEYWORDS: dict[str, list[str]] = {
 }
 
 # 章节代码快速映射
+#
+# v3.8.0 修正：0–7 章此前一律映射 early，等于把「切尔诺伯格/龙门/整合运动」
+# 三个可区分的阶段压成一个。按剧情：
+#   0–3 章  切尔诺伯格事件           → chernobog
+#   4–6 章  龙门与整合运动           → integration
+#   7 章    苦难摇篮（重返切尔诺伯格）→ chernobog
+#   8–9 章  怒号光明（巴别塔往事）    → babel
+#   10+ 章  维多利亚篇               → resurrected
 CHAPTER_PHASE_MAP: dict[str, str] = {
-    "第0章": "early",
-    "第1章": "early",
-    "第2章": "early",
-    "第3章": "early",
-    "第4章": "early",
-    "第5章": "early",
-    "第6章": "early",
-    "第7章": "early",
+    "第0章": "chernobog",
+    "第1章": "chernobog",
+    "第2章": "chernobog",
+    "第3章": "chernobog",
+    "第4章": "integration",
+    "第5章": "integration",
+    "第6章": "integration",
+    "第7章": "chernobog",
     "第8章": "babel",
     "第9章": "babel",
     "第10章": "resurrected",
@@ -110,22 +125,20 @@ ACTIVITY_PHASE_MAP: dict[str, str] = {
     "慈悲灯塔": "resurrected",
     "伦蒂尼姆": "resurrected",
     "生于黑夜": "babel",
-    "切尔诺伯格": "early",
+    "切尔诺伯格": "chernobog",
     "遗尘漫步": "early",
 }
 
 # PRTS 分类标签 → 时期
+#
+# 只保留真正标注「时期/阵营」的分类。旧表把拉特兰、莱塔尼亚、乌萨斯、炎国、
+# 汐斯塔这些**地区**也塞成 early —— 出身地不是时期，会让任何非核心阵营干员
+# 都被判成早期。地区信息交给 operator_data.faction + FACTION_PHASE_MAP 处理。
 FACTION_CATEGORY_PHASE: dict[str, str] = {
     "属于巴别塔的干员": "babel",
-    "属于罗德岛的干员": "resurrected",
-    "属于整合运动的干员": "early",
-    "属于卡兹戴尔的干员": "early",
+    "属于罗德岛的干员": "rhodes",
+    "属于整合运动的干员": "integration",
     "属于维多利亚的干员": "resurrected",
-    "属于拉特兰的干员": "early",
-    "属于莱塔尼亚的干员": "early",
-    "属于乌萨斯的干员": "early",
-    "属于炎国的干员": "early",
-    "属于汐斯塔的干员": "early",
 }
 
 # 内容聚类关键词 — 用于 fallback 推断
@@ -136,10 +149,54 @@ FACTION_CATEGORY_PHASE: dict[str, str] = {
 # 旧版把两层混在一个表里按等权计票，导致 W 的 38 条语音因为「佣兵」「战场」
 # 「行动」被判成 early —— 这些词在她的任何时期都会出现，等于没有证据。
 PHASE_STRONG_MARKERS: dict[str, list[str]] = {
-    "early": ["切尔诺伯格", "塔露拉", "整合运动"],
-    "babel": ["巴别塔", "特蕾西娅", "特雷西斯", "王旗", "摄政王", "和平协议", "卡兹戴尔内战"],
+    "early": [],
+    "babel": ["巴别塔", "特蕾西娅", "特雷西斯", "王旗", "摄政王", "和平协议", "卡兹戴尔内战", "殿下"],
+    "integration": ["整合运动", "塔露拉"],
+    "chernobog": ["切尔诺伯格", "切尔诺伯格事件"],
     "resurrected": ["伦蒂尼姆", "飞空艇", "黑冠", "赦罪师", "飞地"],
+    "rhodes": [],
 }
+
+# 时间线线索（**履历定位**用，不是归属证据）
+#
+# 与 PHASE_STRONG_MARKERS 的区别：这里允许出现「罗德岛」这类**任职地点**——
+# 几乎每份干员档案都会提到罗德岛，如果把它当归属标记，所有角色都会被判成
+# rhodes。它只能用来回答「这个角色在履历里经过哪些时期、最后停在哪里」。
+PHASE_TIMELINE_CUES: dict[str, list[str]] = {
+    "early": [],
+    # 「卡兹戴尔」「内战」单独出现也记为履历线索：萨卡兹角色的档案几乎都会
+    # 回溯内战，这是他们人格的起源期，不是现时归属（现时仍要靠现时锚点/阵营）。
+    "babel": [
+        "巴别塔",
+        "特蕾西娅",
+        "特雷西斯",
+        "殿下",
+        "摄政王",
+        "王旗",
+        "和平协议",
+        "卡兹戴尔内战",
+        "内战",
+        "卡兹戴尔",
+    ],
+    "integration": ["整合运动", "塔露拉"],
+    "chernobog": ["切尔诺伯格"],
+    "resurrected": ["伦蒂尼姆", "飞空艇", "黑冠", "赦罪师", "飞地", "维多利亚"],
+    "rhodes": ["罗德岛", "本舰"],
+}
+
+# 现时锚点：出现这些词说明那句在描述「角色当前状态」，
+# 可用它把主时期定位到该句提到的时期（W 的「并持续至今」即此类）。
+CURRENT_PHASE_CUES: list[str] = [
+    "至今",
+    "如今",
+    "目前",
+    "现在",
+    "当前",
+    "持续至今",
+    "一直",
+    "已加入",
+    "现任",
+]
 
 PHASE_WEAK_MARKERS: dict[str, list[str]] = {
     "early": ["天灾", "矿石病", "感染者", "佣兵", "雇佣兵", "战场", "撤退", "行动"],
@@ -150,16 +207,16 @@ PHASE_WEAK_MARKERS: dict[str, list[str]] = {
 # 兼容旧接口：下游（聚类、活动名判断）仍读 CLUSTER_KEYWORDS。
 # 顺序为「强标记 + 弱标记」，语义上等价于旧表的并集。
 CLUSTER_KEYWORDS: dict[str, list[str]] = {
-    phase: PHASE_STRONG_MARKERS.get(phase, []) + PHASE_WEAK_MARKERS.get(phase, [])
-    for phase in ("early", "babel", "resurrected")
+    phase: PHASE_STRONG_MARKERS.get(phase, []) + PHASE_WEAK_MARKERS.get(phase, []) for phase in PHASE_ORDER
 }
 
 # 干员页面名 → 语音行默认时期（快速路径 / 离线缓存）
 # 新增角色时无需手动添加 — phase_inferrer 会从 PRTS 分类标签自动推断
 OPERATOR_DEFAULT_PHASE: dict[str, str] = {
     "魔王": "resurrected",
-    # PRTS 分类：属于巴别塔的干员（与 phase_inferrer 的自动推断结论一致）
-    "W": "babel",
+    # W 的履历是 babel→integration→chernobog→rhodes，现时停在「与罗德岛合作至今」，
+    # 所以默认时期取 rhodes；babel 归在档案时间线里，不再当默认值。
+    "W": "rhodes",
 }
 
 # ──────────────────────────────────────────────

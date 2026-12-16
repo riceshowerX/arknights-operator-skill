@@ -1,65 +1,129 @@
 {
   "global": {
-    "comfort": 0.273,
-    "presence": 0.091,
-    "invite": 0.091,
-    "commit": 0.273,
-    "evade": 0.273
+    "question": 0.5,
+    "comfort": 0.115,
+    "presence": 0.038,
+    "invite": 0.077,
+    "commit": 0.115,
+    "evade": 0.115,
+    "threat": 0.038
   },
   "global_raw": {
+    "question": 13,
     "comfort": 3,
     "presence": 1,
-    "invite": 1,
+    "invite": 2,
     "commit": 3,
-    "evade": 3
+    "evade": 3,
+    "threat": 1
   },
   "by_situation": {
     "casual": {
-      "comfort": 3,
+      "question": 10,
+      "comfort": 2,
       "presence": 1,
       "invite": 1,
       "commit": 3,
-      "evade": 2
+      "evade": 2,
+      "threat": 1
+    },
+    "reflection": {
+      "question": 1
+    },
+    "intimate": {
+      "comfort": 1
     },
     "comfort": {
-      "evade": 1
+      "evade": 1,
+      "question": 1
+    },
+    "trust": {
+      "invite": 1,
+      "question": 1
     }
   },
   "by_interlocutor": {
     "unknown": {
+      "question": 8,
       "comfort": 3,
       "presence": 1,
       "invite": 1,
       "commit": 3,
-      "evade": 1
+      "evade": 1,
+      "threat": 1
     },
     "博士": {
-      "evade": 1
+      "question": 3,
+      "evade": 1,
+      "invite": 1
+    },
+    "坚强的孩子": {
+      "question": 2
     },
     "孱弱的孩子": {
       "evade": 1
     }
   },
   "by_phase": {
-    "early": {
+    "rhodes": {
+      "question": 10,
       "comfort": 3,
       "presence": 1,
-      "invite": 1,
+      "invite": 2,
       "commit": 3,
-      "evade": 2
+      "evade": 2,
+      "threat": 1
     },
     "babel": {
+      "question": 3,
       "evade": 1
     }
   },
-  "total_acts": 11,
-  "lines_with_acts": 11,
+  "total_acts": 26,
+  "lines_with_acts": 24,
+  "semantic_labeled_lines": 0,
   "behavioral_patterns": [
     {
-      "pattern": "high_evade",
-      "rule": "在被追问时倾向回避直接回答（回避行为占比27%），常用省略号结尾或反问代替回答",
-      "layer": 0,
-      "confidence": 0.8190000000000001
+      "pattern": "interlocutor_question",
+      "rule": "对坚强的孩子的对话中，提问/反问行为占比最高（100%）——用提问/反问的方式回应坚强的孩子",
+      "layer": 4,
+      "confidence": 0.9
+    },
+    {
+      "pattern": "interlocutor_question",
+      "rule": "对博士的对话中，提问/反问行为占比最高（60%）——用提问/反问的方式回应博士",
+      "layer": 4,
+      "confidence": 0.6
+    },
+    {
+      "pattern": "phase_shift_babel_question",
+      "rule": "babel时期，提问/反问行为显著增多（偏移25%）",
+      "layer": 2,
+      "confidence": 0.5
+    },
+    {
+      "pattern": "chain_question_question_question",
+      "rule": "存在重复行为链「提问/反问 → 提问/反问 → 提问/反问」（出现2次）——连续重复提问/反问行为，体现角色在此类场景中的持续性",
+      "layer": 2,
+      "confidence": 0.4
+    },
+    {
+      "pattern": "asymmetry_question",
+      "rule": "对坚强的孩子的提问/反问行为显著多于对博士（差异40%）——角色对两人的态度存在明显不对称",
+      "layer": 4,
+      "confidence": 0.8
+    },
+    {
+      "pattern": "asymmetry_evade",
+      "rule": "对孱弱的孩子的回避/转移行为显著多于对博士（差异80%）——角色对两人的态度存在明显不对称",
+      "layer": 4,
+      "confidence": 0.9
+    },
+    {
+      "pattern": "asymmetry_evade",
+      "rule": "对孱弱的孩子的回避/转移行为显著多于对坚强的孩子（差异100%）——角色对两人的态度存在明显不对称",
+      "layer": 4,
+      "confidence": 0.9
     }
   ]
 }

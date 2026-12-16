@@ -202,5 +202,17 @@
     "type": "threat",
     "confidence": 0.75,
     "label": "威胁"
+  },
+  {
+    "pattern": "(?:数到(?:三|3)|最后通牒|投降的?机会|别怪我不客气)",
+    "type": "threat",
+    "confidence": 0.82,
+    "label": "威胁"
+  },
+  {
+    "pattern": "(?:一个都(?:别想|跑不了)|活不下来|只会剩)",
+    "type": "threat",
+    "confidence": 0.75,
+    "label": "威胁"
   }
 ]

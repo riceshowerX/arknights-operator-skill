@@ -31,12 +31,14 @@ from constants import (
     ACTIVITY_PHASE_MAP,
     CHAPTER_PHASE_MAP,
     CLUSTER_KEYWORDS,  # noqa: F401  (兼容旧下游，v3.7.0 起内部改用强/弱两层)
+    CURRENT_PHASE_CUES,
     FACTION_CATEGORY_PHASE,
     PHASE_KEYWORDS,
     PHASE_ORDER,
     PHASE_PATTERNS,
     PHASE_SORT_INDEX,
     PHASE_STRONG_MARKERS,
+    PHASE_TIMELINE_CUES,
     PHASE_WEAK_MARKERS,
 )
 from prts_client import fetch_page_categories as _fetch_page_categories
@@ -81,12 +83,17 @@ class PhaseInferenceResult:
         # 避免调用方 hasattr/getattr 探测时行为不一致（此前仅部分构造路径会设置）。
         self.evidence: list[dict] = []
         self.votes: dict[str, float] = {}
+        # v3.8.0：结论粒度。line = 这条台词自身有证据；corpus = 角色级语料归属；
+        # prior = 仅由默认值/常量表分配。下游（temporal_slicer）只把 line 当时间线切片。
+        self.phase_scope: str = "line"
+        self.candidates: list[str] = []
 
     def to_dict(self) -> dict:
         return {
             "phase": self.phase,
             "source": self.source,
             "confidence": self.confidence,
+            "phase_scope": self.phase_scope,
         }
 
 
@@ -342,10 +349,13 @@ def infer_phase(
     operator_name: str = "",
     all_texts: list[str] | None = None,
     interactive: bool = False,
+    profile: "PhaseProfile | None" = None,
 ) -> PhaseInferenceResult:
-    """统一时期推断入口
+    """统一时期推断入口（旧接口，保留兼容）
 
-    按优先级依次尝试，返回最高置信度的结果。
+    新代码请直接用 :func:`infer_phase_ensemble`：它带证据分层与 ``phase_scope``。
+    这里仍按「高优先级先命中」的老语义返回，唯一变化是接受 ``profile``——
+    行内无证据时用档案归属兜底，而不是直接 unknown。
 
     Args:
         text: 单条对话文本
@@ -353,9 +363,7 @@ def infer_phase(
         operator_name: 干员页面名（用于查 PRTS 分类）
         all_texts: 所有对话文本列表（用于聚类 fallback）
         interactive: 是否启用交互式 CLI fallback
-
-    Returns:
-        PhaseInferenceResult
+        profile: 角色级时期档案（可选）
     """
     # 优先级 1-2：内容匹配
     result = infer_phase_from_content(text)
@@ -386,6 +394,13 @@ def infer_phase(
         if result:
             return result
 
+    # 优先级 8：角色级时期档案（语料归属）
+    if profile is not None and profile.primary_phase != "unknown":
+        result = PhaseInferenceResult(profile.primary_phase, f"语料归属: {profile.source}", profile.confidence)
+        result.phase_scope = "corpus"
+        result.candidates = list(profile.candidates)
+        return result
+
     # 最终兜底
     return PhaseInferenceResult("unknown", "所有推断方法均失败", "low")
 
@@ -402,13 +417,14 @@ _EVIDENCE_WEIGHTS = {
     "strong_marker": 2.5,  # 行级强时期标记：专有名词
     "content_keyword": 2.0,  # 关键词匹配：较精确
     "activity_meta": 2.0,  # 活动元数据：可靠
+    "corpus_profile": 2.0,  # 角色级时期档案（档案时间线 + 现时锚点）：语料级
     "operator_default": 1.5,  # 干员默认时期（PRTS 分类/阵营）：先验而非证据
     "chapter_code": 1.0,  # 章节代码：快速但可能粗糙
     "content_cluster": 0.5,  # 内容聚类：语料级统计倾向
 }
 
 # 只算「证据」、不算先验的层：决定置信度时用
-_PRIOR_SOURCES = frozenset({"operator_default", "content_cluster"})
+_PRIOR_SOURCES = frozenset({"operator_default", "content_cluster", "corpus_profile"})
 
 
 def infer_phase_ensemble(
@@ -417,6 +433,7 @@ def infer_phase_ensemble(
     operator_name: str = "",
     all_texts: list[str] | None = None,
     default_phase: str | None = None,
+    profile: "PhaseProfile | None" = None,
 ) -> PhaseInferenceResult:
     """多证据融合时期推断（行级）
 
@@ -424,10 +441,13 @@ def infer_phase_ensemble(
     权重更高的证据胜出，并如实降级置信度。
 
     置信度口径：
-    - 行内证据（正则/强标记/章节/活动）权重为 0 时，结论只来自先验
-      （干员默认时期 / 语料聚类），一律 low —— 这是「归属」不是「证据」
-    - 行内证据胜出且权重 ≥3 且占比 ≥0.5 → high
-    - 行内证据胜出但较弱 → medium
+    - 行内证据（正则/强标记/章节/活动）权重为 0 时，结论只来自**语料级归属**
+      （角色档案时间线 / 干员默认时期 / 语料聚类）。此时：
+        * 有 ``profile``（档案里能定位到现时时期）→ 用档案置信度（medium/low），
+          ``phase_scope="corpus"`` —— 这是「这个角色整体处在该时期」，不是「这句证明了时期」
+        * 只有默认值 → ``low`` + ``phase_scope="prior"``
+    - 行内证据胜出且权重 ≥3 且占比 ≥0.5 → high，``phase_scope="line"``
+    - 行内证据胜出但较弱 → medium，``phase_scope="line"``
 
     Args:
         text: 单条对话文本
@@ -435,9 +455,10 @@ def infer_phase_ensemble(
         operator_name: 干员页面名（保留参数，分类查询由调用方注入 default_phase）
         all_texts: 所有对话文本列表（语料级聚类先验）
         default_phase: 干员默认时期（来自 PRTS 分类、阵营或常量表）
+        profile: 角色级时期档案（由 :func:`infer_phase_profile` 生成）
 
     Returns:
-        PhaseInferenceResult（附带 evidence / votes 详情）
+        PhaseInferenceResult（附带 evidence / votes / phase_scope 详情）
     """
     votes: dict[str, float] = {}
     evidence_votes: dict[str, float] = {}  # 只累计行内证据（不含先验）
@@ -486,11 +507,20 @@ def infer_phase_ensemble(
                 _add("activity_meta", phase, f"活动名称映射: {activity}", _EVIDENCE_WEIGHTS["activity_meta"])
                 break
 
-    # 证据5：干员默认时期（先验）
+    # 证据5：角色级时期档案（语料级归属，不是行内证据）
+    if profile is not None and profile.primary_phase != "unknown":
+        _add(
+            "corpus_profile",
+            profile.primary_phase,
+            profile.source or f"档案时期档案: {profile.primary_phase}",
+            _EVIDENCE_WEIGHTS["corpus_profile"],
+        )
+
+    # 证据6：干员默认时期（先验）
     if default_phase and default_phase != "unknown":
         _add("operator_default", default_phase, f"干员默认时期: {default_phase}", _EVIDENCE_WEIGHTS["operator_default"])
 
-    # 证据6：语料级聚类（先验）
+    # 证据7：语料级聚类（先验）
     if all_texts:
         cluster_result = infer_phase_from_content_cluster(all_texts)
         if cluster_result:
@@ -499,27 +529,31 @@ def infer_phase_ensemble(
     if not votes:
         return PhaseInferenceResult("unknown", "无证据", "low")
 
-    # 加权投票（票数相同时取 PHASE_ORDER 靠前者，保证结果稳定）
-    best_phase = max(votes, key=lambda p: (votes[p], -PHASE_SORT_INDEX.get(p, len(PHASE_SORT_INDEX))))
-    # 置信度只看「行内证据」：先验（干员默认/语料聚类）可以让结论更可信，
+    # 裁决顺序：行内证据优先，先验只做兜底。
+    # 3.8.0 修的真实 bug：W 的「特蕾西娅」是 2.5 的强标记，却被
+    # 「档案时间线 2.0 + 默认时期 1.5 = 3.5」压掉，结果一条明确提到
+    # 巴别塔时期的台词被判成 rhodes —— 证据输给了归属。
+    # 因此权重不跨层相加：只要行内证据够强（≥ 内容关键词档 2.0），
+    # 就直接在行内证据里选赢家；行内证据只有章节代码这类弱信号（1.0）时，
+    # 才退回「行内 + 先验」合并投票。
+    line_winner = (
+        max(evidence_votes, key=lambda p: (evidence_votes[p], -PHASE_SORT_INDEX.get(p, len(PHASE_SORT_INDEX))))
+        if evidence_votes
+        else None
+    )
+    if line_winner is not None and evidence_votes[line_winner] >= _EVIDENCE_WEIGHTS["content_keyword"]:
+        best_phase = line_winner
+    else:
+        best_phase = max(votes, key=lambda p: (votes[p], -PHASE_SORT_INDEX.get(p, len(PHASE_SORT_INDEX))))
+    # 置信度只看「行内证据」：先验（干员默认/语料聚类/档案归属）可以让结论更可信，
     # 但不能把一条弱证据凑到 high。旧实现用含先验的加权票判档，
     # 导致「关键词 2.0 + 默认 1.5 = 3.5」被判 high。
     best_evidence = evidence_votes.get(best_phase, 0.0)
     ratio = best_evidence / evidence_weight if evidence_weight > 0 else 0
     winning_sources = {e["source"] for e in evidence if e["phase"] == best_phase and e["source"] not in _PRIOR_SOURCES}
 
-    if evidence_weight == 0 or best_evidence == 0:
-        confidence = "low"  # 只有先验：这是归属，不是证据
-    elif ratio >= 0.5 and (best_evidence >= 3.0 or (best_evidence >= 2.5 and len(winning_sources) >= 2)):
-        # 正则（3.0）单独命中已足够精确；2.5 档（强标记）需要第二个独立来源印证
-        confidence = "high"
-    elif best_evidence >= 2.0:
-        confidence = "medium"
-    else:
-        confidence = "low"
-
-    # 来源描述分两类：有行内证据时列出投票分布，只有先验时直说「先验归属」，
-    # 让下游 phase_source 一眼看出这条时期是判断出来的还是分配出来的。
+    # 来源描述分三类：行内证据 / 语料归属 / 纯先验，
+    # 让下游 phase_source 一眼看出这条时期是判断出来的、归属来的，还是分配的。
     label_map = {
         "content_regex": "内容正则",
         "content_keyword": "内容关键词",
@@ -528,12 +562,33 @@ def infer_phase_ensemble(
         "chapter_code": "章节代码",
         "operator_default": "干员默认",
         "content_cluster": "语料聚类",
+        "corpus_profile": "档案时间线",
     }
     winner_evidence = [e for e in evidence if e["phase"] == best_phase]
-    if evidence_weight == 0:
-        prior = max(winner_evidence, key=lambda e: e["weight"])
-        source_desc = f"先验归属({label_map.get(prior['source'], prior['source'])}): {prior['detail']}"
-    else:
+
+    scope = "line"
+    if evidence_weight == 0 or best_evidence == 0:
+        # 只有先验/语料归属：这是「归属」，不是「证据」
+        contest = [
+            e for e in winner_evidence if e["source"] in ("corpus_profile", "operator_default", "content_cluster")
+        ]
+        prior = max(contest, key=lambda e: e["weight"]) if contest else max(winner_evidence, key=lambda e: e["weight"])
+        has_profile = profile is not None and profile.primary_phase == best_phase
+        if has_profile and profile is not None:
+            confidence = profile.confidence if profile.confidence in ("medium", "low") else "low"
+            scope = "corpus"
+        elif prior["source"] == "content_cluster":
+            confidence = "low"
+            scope = "corpus"
+        else:
+            confidence = "low"
+            scope = "prior"
+        prior_label = label_map.get(prior["source"], prior["source"])
+        scope_label = "语料归属" if scope == "corpus" else "先验归属"
+        source_desc = f"{scope_label}({prior_label}): {prior['detail']}"
+    elif ratio >= 0.5 and (best_evidence >= 3.0 or (best_evidence >= 2.5 and len(winning_sources) >= 2)):
+        # 正则（3.0）单独命中已足够精确；2.5 档（强标记）需要第二个独立来源印证
+        confidence = "high"
         top = max(
             (e for e in winner_evidence if e["source"] not in _PRIOR_SOURCES),
             key=lambda e: e["weight"],
@@ -542,19 +597,221 @@ def infer_phase_ensemble(
         source_desc = (
             f"多证据融合[{label_map.get(top['source'], top['source'])}] {top['detail']} ({vote_summary} → {best_phase})"
         )
+    elif best_evidence >= 2.0:
+        confidence = "medium"
+        top = max(
+            (e for e in winner_evidence if e["source"] not in _PRIOR_SOURCES),
+            key=lambda e: e["weight"],
+        )
+        source_desc = f"行内证据[{label_map.get(top['source'], top['source'])}]: {top['detail']} → {best_phase}"
+    else:
+        confidence = "low"
+        top = max(
+            (e for e in winner_evidence if e["source"] not in _PRIOR_SOURCES),
+            key=lambda e: e["weight"],
+        )
+        source_desc = f"弱证据[{label_map.get(top['source'], top['source'])}]: {top['detail']} → {best_phase}"
+
+    # 一句台词命中多个时期的强标记 = 这句话自己跨越了时期（「在切尔诺伯格，赦罪师带走了她」）。
+    # 此时无论取哪个时期都只是「并列里排前面」，必须降为 low，否则下游会把
+    # 一条跨时期台词当成某一时期的铁证。
+    conflict_strong = len(strong_hits) > 1 and best_phase in strong_hits
+    if conflict_strong:
+        confidence = "low"
+        source_desc = f"时期冲突[{best_phase}]: 同时命中 {'/'.join(sorted(strong_hits))} → 取时序靠前者，不作定论"
 
     result = PhaseInferenceResult(best_phase, source_desc, confidence)
     result.evidence = evidence
     result.votes = votes
+    result.phase_scope = scope
+    result.candidates = list(profile.candidates) if profile is not None else []
     return result
 
 
 FACTION_PHASE_MAP: dict[str, str] = {
     "巴别塔": "babel",
-    "罗德岛": "resurrected",
-    "整合运动": "early",
-    "卡兹戴尔": "early",
+    "罗德岛": "rhodes",
+    "整合运动": "integration",
 }
+
+# 句末/句中标点：把档案正文切成句子，用于「现时锚点」定位
+_SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n]")
+
+
+def _split_sentences(text: str) -> list[str]:
+    """按中英文句读切句（空句丢弃）"""
+    return [s.strip() for s in _SENTENCE_SPLIT.split(text) if s.strip()]
+
+
+def extract_phase_timeline(texts: list[str]) -> list[str]:
+    """按文本出现顺序抽取时期序列（履历定位，不是归属判定）
+
+    W 的档案写着「卡兹戴尔内战 → 加入整合运动 → 与罗德岛合作至今」，
+    这份序列比任何单一时期标签都更接近事实。旧实现只输出一个 ``phase``，
+    等于把「跨三个时期」压成「一个时期」，然后被下游当成定论。
+
+    Args:
+        texts: 档案/语音文本列表（顺序即叙事顺序）
+
+    Returns:
+        去重后的时期 id 列表，按首次出现顺序；同一句内按 PHASE_ORDER 排序
+    """
+    timeline: list[str] = []
+    for text in texts:
+        if not text:
+            continue
+        for sentence in _split_sentences(text):
+            hits = [phase for phase, cues in PHASE_TIMELINE_CUES.items() if any(cue in sentence for cue in cues)]
+            # 同一句里按剧情时序排，避免「罗德岛…巴别塔」这种倒序
+            for phase in sorted(hits, key=lambda p: PHASE_SORT_INDEX.get(p, len(PHASE_SORT_INDEX))):
+                if phase not in timeline:
+                    timeline.append(phase)
+    return timeline
+
+
+def _current_phase_from_texts(texts: list[str], subject: str = "") -> tuple[str | None, str]:
+    """用「现时锚点」定位角色的当前时期
+
+    只看含「至今 / 如今 / 目前 / 现」等词的句子；同一句里若出现多个时期线索，
+    取时序最晚的那个（「从整合运动到罗德岛，并持续至今」→ rhodes）。
+
+    ``subject``（角色名/代号）非空时，句子必须提到该角色才采信：
+    干员档案里常夹着**他人旁白**，例如特蕾西娅档案中「可是时至今日，罗德岛已经
+    不可能再完全置身事外」是凯尔希的评述，用它定位会把已故角色判成罗德岛现时。
+
+    Returns:
+        (时期 id 或 None, 证据句子片段)
+    """
+    for text in texts:
+        for sentence in _split_sentences(text):
+            if not any(cue in sentence for cue in CURRENT_PHASE_CUES):
+                continue
+            if subject and subject not in sentence:
+                continue
+            hits = [phase for phase, cues in PHASE_TIMELINE_CUES.items() if any(cue in sentence for cue in cues)]
+            if hits:
+                best = max(hits, key=lambda p: PHASE_SORT_INDEX.get(p, -1))
+                return best, sentence[:60]
+    return None, ""
+
+
+class PhaseProfile:
+    """角色级时期档案：主时期 + 履历时间线 + 证据强度
+
+    ``primary_phase`` 回答「角色现在处于哪个时期」，
+    ``candidates`` 回答「角色经历过哪些时期」，``scope`` 说明这份结论的粒度
+    （corpus = 整份语料级归属，不是某句台词的证据）。
+    """
+
+    def __init__(
+        self,
+        primary_phase: str = "unknown",
+        candidates: list[str] | None = None,
+        confidence: str = "low",
+        source: str = "",
+        scope: str = "corpus",
+    ):
+        self.primary_phase = primary_phase
+        self.candidates = candidates or []
+        self.confidence = confidence
+        self.source = source
+        self.scope = scope
+
+    def to_dict(self) -> dict:
+        return {
+            "primary_phase": self.primary_phase,
+            "candidates": list(self.candidates),
+            "confidence": self.confidence,
+            "source": self.source,
+            "scope": self.scope,
+        }
+
+
+def infer_phase_profile(
+    operator_data: dict | None,
+    default_phase: str | None = None,
+) -> PhaseProfile:
+    """从干员档案推断角色级时期档案（离线可用，不联网）
+
+    优先级：
+    1. 现时锚点句（「持续至今」「如今」）→ 当前时期，medium
+    2. 阵营（faction）→ 与时间线末位一致时 medium，否则 low
+    3. 时间线末位 → low（跨时期且无当前锚点）
+    4. 外部默认值 → low（prior）
+
+    Args:
+        operator_data: game_data_parser 输出（含 archives / voice_lines / faction）
+        default_phase: 外部已推断的默认时期（PRTS 分类等），仅作最后兜底
+    """
+    data = operator_data if isinstance(operator_data, dict) else {}
+    texts: list[str] = []
+    archives = data.get("archives")
+    if isinstance(archives, list):
+        for item in archives:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                texts.append(item["text"])
+    if not texts:
+        voices = data.get("voice_lines")
+        if isinstance(voices, list):
+            texts = [v.get("text", "") for v in voices if isinstance(v, dict)]
+
+    timeline = extract_phase_timeline(texts)
+    subject = str(data.get("name_zh") or data.get("name_en") or "")
+    current, evidence = _current_phase_from_texts(texts, subject)
+
+    faction = str(data.get("faction", "") or data.get("所属势力", ""))
+    faction_result = infer_phase_from_faction(faction)
+    faction_phase = faction_result.phase if faction_result else None
+
+    candidates = list(timeline)
+    # 归档归属（faction=罗德岛）不写进履历：它只说明「这个干员挂在罗德岛名下」，
+    # 如果混进 candidates，下方「无现时锚点 → 取起源期」就会把罗德岛当成起源期，
+    # 反而把已故/离舰角色判成 rhodes。
+    archival_faction = faction_phase == "rhodes"
+    if faction_phase and faction_phase != "unknown" and not archival_faction and faction_phase not in candidates:
+        candidates.append(faction_phase)
+    candidates.sort(key=lambda p: PHASE_SORT_INDEX.get(p, len(PHASE_SORT_INDEX)))
+
+    chain = "→".join(candidates) if candidates else "无"
+
+    if current:
+        return PhaseProfile(
+            current,
+            candidates,
+            "medium",
+            f"现时描述「{evidence}」→ {current}（履历: {chain}）",
+        )
+
+    # 干员档案默认挂在罗德岛，faction=罗德岛 只是归档归属，不说明角色处于哪个时期。
+    # 没有现时锚点时用它当主时期，会把已故/离舰角色都判成「罗德岛现时」。
+    if faction_phase and faction_phase != "unknown" and not archival_faction:
+        # 阵营与履历末位一致才算「当前归属」；不一致说明阵营是旧关系
+        same_tail = not candidates or candidates[-1] == faction_phase
+        return PhaseProfile(
+            faction_phase,
+            candidates or [faction_phase],
+            "medium" if same_tail and len(candidates) <= 1 else "low",
+            f"阵营「{faction}」→ {faction_phase}（履历: {chain}）",
+        )
+
+    if candidates:
+        # 无现时锚点又跨多个时期：取**起源期**作为人格来源，并如实说明这是低置信判断
+        origin = candidates[0]
+        return PhaseProfile(
+            origin,
+            candidates,
+            "low",
+            f"履历跨 {len(candidates)} 个时期（{chain}），无现时锚点，取起源期 {origin}",
+        )
+
+    fallback = default_phase or "unknown"
+    return PhaseProfile(
+        fallback,
+        [fallback] if fallback != "unknown" else [],
+        "low",
+        f"无档案证据，沿用默认值 {fallback}",
+        scope="prior",
+    )
 
 
 def infer_phase_from_faction(faction: str) -> PhaseInferenceResult | None:

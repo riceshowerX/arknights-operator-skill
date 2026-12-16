@@ -92,7 +92,10 @@ SAMPLE_OPERATOR_DATA = {
     "source_url": "https://prts.wiki/w/魔王",
     "voice_lines": SAMPLE_VOICE_LINES,
     "archives": [
-        {"index": 1, "title": "基础档案", "text": "代号魔王，性别女，出身地卡兹戴尔"},
+        # 档案故意不含任何时期线索：本用例验证的是「无档案证据时干员默认时期生效」。
+        # 3.8.0 起档案里出现「卡兹戴尔」会被算作履历起源期（babel），
+        # 会把默认值 resurrected 顶掉——那是另一条路径，见 test_v380 的档案用例。
+        {"index": 1, "title": "基础档案", "text": "代号魔王，性别女，身高 165cm"},
     ],
 }
 
@@ -240,8 +243,9 @@ class TestContextAnnotator(unittest.TestCase):
         from constants import OPERATOR_DEFAULT_PHASE
 
         self.assertEqual(OPERATOR_DEFAULT_PHASE.get("魔王"), "resurrected")
-        # W 在 PRTS 分类中属于「巴别塔的干员」（与 phase_inferrer 自动推断一致）
-        self.assertEqual(OPERATOR_DEFAULT_PHASE.get("W"), "babel")
+        # v3.8.0：默认时期取「现时」。W 的履历是 babel→integration→chernobog→rhodes，
+        # 现时停在「与罗德岛合作至今」，所以默认值是 rhodes，babel 由档案时间线表达。
+        self.assertEqual(OPERATOR_DEFAULT_PHASE.get("W"), "rhodes")
 
     def test_build_context_json(self):
         from context_annotator import build_context_json, load_timeline

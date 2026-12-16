@@ -69,7 +69,20 @@ class TestPhaseEnsemble:
         result = phase_inferrer.infer_phase_ensemble("赦罪师把我带回来了。", default_phase="babel")
         assert result.phase == "resurrected"
         assert result.confidence in ("medium", "high")
-        assert "多证据融合" in result.source
+        # 3.8.0 起强标记单独命中即定论（分级在投票之前）
+        assert "行内证据" in result.source and result.phase_scope == "line"
+
+    def test_cross_phase_line_is_downgraded(self):
+        """一句台词同时命中两个时期 → 取时序靠前者但降为 low，不当铁证"""
+        result = phase_inferrer.infer_phase_ensemble("那天在切尔诺伯格，赦罪师把我带回来了。", default_phase="early")
+        assert result.phase in ("chernobog", "resurrected")
+        assert result.confidence == "low"
+        assert result.source.startswith("时期冲突")
+
+    def test_weak_signals_alone_go_through_voting(self):
+        result = phase_inferrer.infer_phase_ensemble("卡兹戴尔的和平已经破碎。")
+        assert result.phase == "babel"
+        assert "证据" in result.source
 
     def test_no_evidence_at_all_is_unknown(self):
         result = phase_inferrer.infer_phase_ensemble("……")
@@ -275,14 +288,32 @@ class TestRegexOverlap:
 
 
 class TestWRuntimeProfile:
-    def test_w_voice_lines_all_prior_attributed_not_early(self):
-        """W 的语音行不应再被通用词判成 early；无行级证据时归到默认时期并标 low"""
+    def test_w_voice_lines_use_corpus_scope_not_early(self):
+        """W 的语音行不再被通用词判成 early。
+
+        3.8.0 的口径：没有行级证据的行标 medium + phase_scope=corpus（归属到
+        现时时期 rhodes），不再用 low 表示「猜的」——犹豫是通过 scope 表达的，
+        这样 phase_low_confidence_ratio 才能专指「完全没有归属」。
+        """
         operator_json = Path(__file__).parent.parent / "operators" / "w" / "operator_data.json"
         if not operator_json.exists():
             pytest.skip("缺少 W 样例数据")
         data = json.loads(operator_json.read_text(encoding="utf-8"))
         ctx = context_annotator.build_context_json(data, [], [])
-        phases = ctx["stats"]["phase_distribution"]
-        assert "early" not in phases
-        assert phases.get("babel", 0) > 0
-        assert ctx["stats"]["phase_low_confidence_ratio"] > 0
+        stats = ctx["stats"]
+        assert "early" not in stats["phase_distribution"]
+        assert stats["phase_distribution"].get("rhodes", 0) > 0
+        # V008 提到特蕾西娅 → 行级 babel；其余 37 行是语料级归属
+        assert stats["phase_distribution"].get("babel", 0) == 1
+        assert stats["phase_scope_distribution"]["line"] == 1
+        assert stats["phase_scope_distribution"]["corpus"] == 37
+        assert ctx["phase_profile"]["primary_phase"] == "rhodes"
+
+    def test_w_sample_data_has_no_template_residue(self):
+        """样例数据必须干净：{{VoiceData/word}} 截断残留会让下游把模板当台词"""
+        operator_json = Path(__file__).parent.parent / "operators" / "w" / "operator_data.json"
+        if not operator_json.exists():
+            pytest.skip("缺少 W 样例数据")
+        data = json.loads(operator_json.read_text(encoding="utf-8"))
+        for line in data["voice_lines"]:
+            assert "{{" not in line["text"] and "}}" not in line["text"], line["id"]

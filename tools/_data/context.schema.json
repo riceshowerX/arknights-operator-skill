@@ -3,7 +3,7 @@
   "$id": "arknights-operator-skill/context.schema.json",
   "title": "ContextSchema",
   "description": "明日方舟角色蒸馏协议 — context.json 数据校验 Schema",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "object",
   "required": [
     "character",
@@ -107,6 +107,71 @@
           "additionalProperties": {
             "type": "integer"
           }
+        },
+        "phase_confidence_distribution": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "phase_scope_distribution": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "phase_source_distribution": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "phase_low_confidence_ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "interlocutor_distribution": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "phase_profile": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "角色级时期档案（档案时间线 + 现时锚点），v3.8.0 起",
+      "properties": {
+        "primary_phase": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "corpus",
+            "prior"
+          ]
         }
       }
     }
@@ -235,6 +300,15 @@
             "unknown"
           ],
           "description": "时期推断置信度（v3.7.0 起）"
+        },
+        "phase_scope": {
+          "type": "string",
+          "enum": [
+            "line",
+            "corpus",
+            "prior"
+          ],
+          "description": "结论粒度：line=台词自身有证据；corpus=角色级语料归属；prior=默认值分配（v3.8.0 起）"
         }
       }
     }

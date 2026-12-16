@@ -27,7 +27,7 @@ _TOOLS_DIR = Path(__file__).parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from constants import ACT_TYPE_LABELS
+from constants import ACT_TYPE_LABELS, PHASE_ORDER
 from shared_utils import atomic_write_json, read_text_utf8, setup_logging, split_sentences
 
 logger = setup_logging("temporal_slicer")
@@ -39,14 +39,23 @@ logger = setup_logging("temporal_slicer")
 
 
 def build_slices(context: dict) -> dict[str, list[dict]]:
-    """按 period 切分 annotated_lines"""
+    """按 period 切分 annotated_lines
+
+    只接受 ``phase_scope == "line"``（或未标注 scope 的历史产物）的行：
+    ``corpus`` 行的时期是「这个角色整体处在该时期」的语料级归属，
+    不是这条台词自身的证据。把它们放进时间线切片，会让 W 的 38 条语音
+    全部落进同一个时期，切片对比变成「自己和自己比」。
+    """
     lines = context.get("annotated_lines", [])
     slices: dict[str, list[dict]] = {}
 
     for line in lines:
         if line.get("source") == "archive":
             continue
-        phase = line.get("context", {}).get("phase", "unknown")
+        ctx = line.get("context", {})
+        if ctx.get("phase_scope", "line") != "line":
+            continue
+        phase = ctx.get("phase", "unknown")
         if phase == "unknown":
             continue
         slices.setdefault(phase, []).append(line)
@@ -455,6 +464,27 @@ def compare_metrics_v2(
 # ──────────────────────────────────────────────
 
 
+def _order_phases(slice_metrics: dict[str, dict], timeline: list[dict]) -> list[str]:
+    """把切片按剧情时序排好
+
+    优先用 context.json 里的 timeline（老产物有），没有就按 PHASE_ORDER。
+    两者都没有的时期（自定义标签）排在最后，保持出现顺序。
+    """
+    present = set(slice_metrics)
+    ordered: list[str] = []
+    for item in timeline or []:
+        phase_id = item.get("id", item.get("label", "")) if isinstance(item, dict) else str(item)
+        if phase_id in present and phase_id not in ordered:
+            ordered.append(phase_id)
+    for phase in PHASE_ORDER:
+        if phase in present and phase not in ordered:
+            ordered.append(phase)
+    for phase in slice_metrics:
+        if phase not in ordered:
+            ordered.append(phase)
+    return ordered
+
+
 def detect_emotion_arc(
     slice_metrics: dict[str, dict],
     timeline: list[dict],
@@ -475,14 +505,16 @@ def detect_emotion_arc(
     Returns:
         情感弧线分析结果
     """
-    # 按 timeline 顺序排列
-    timeline_order = [t.get("id", t.get("label", "")) for t in timeline]
-    ordered_phases = [p for p in timeline_order if p in slice_metrics]
+    # 按 timeline 顺序排列；context.json 自 3.8.0 起不再写 timeline（时期顺序由
+    # PHASE_ORDER 定义），所以这里必须能退化：timeline 为空时按 PHASE_ORDER 排，
+    # 否则 slice_metrics 里明明有切片，ordered_phases 却是空的，
+    # 会输出「仅有 0 个时期」这种自相矛盾的理由。
+    ordered_phases = _order_phases(slice_metrics, timeline)
 
     if len(ordered_phases) < 3:
         return {
             "arc": "insufficient_data",
-            "reason": f"仅有 {len(ordered_phases)} 个时期，需要至少 3 个",
+            "reason": f"仅有 {len(ordered_phases)} 个时期切片，需要至少 3 个",
         }
 
     # 提取每个时期的情感指标序列
@@ -624,16 +656,8 @@ def generate_temporal_rules(
     if len(phase_names) < 2:
         return rules
 
-    # 按 timeline 顺序排序
-    timeline_order = [t.get("id", t.get("label", "")) for t in timeline]
-    ordered = []
-    for t_id in timeline_order:
-        if t_id in phase_names:
-            ordered.append(t_id)
-    # 加入未在 timeline 中的 period
-    for p in phase_names:
-        if p not in ordered:
-            ordered.append(p)
+    # 按 timeline 顺序排序（timeline 缺失时退化为 PHASE_ORDER）
+    ordered = _order_phases(slice_metrics, timeline)
 
     # 相邻时期比较（每对相邻时期）
     for i in range(1, len(ordered)):
@@ -759,9 +783,28 @@ def main():
     emotion_arc = detect_emotion_arc(slice_metrics, timeline)
 
     eligibility = temporal_rule_eligibility(slices)
+
+    # 结论粒度统计：说明「为什么切片这么少」
+    scope_counts: dict[str, int] = {}
+    for line in context.get("annotated_lines", []):
+        if line.get("source") == "archive":
+            continue
+        scope = str(line.get("context", {}).get("phase_scope", "line"))
+        scope_counts[scope] = scope_counts.get(scope, 0) + 1
+    corpus_only = scope_counts.get("corpus", 0) + scope_counts.get("prior", 0)
+    note = ""
+    if not slices and corpus_only:
+        note = (
+            f"{corpus_only} 行只有语料级时期归属（phase_scope=corpus/prior），"
+            "没有台词级证据，因此不生成时间线切片 —— 这是如实为空，不是漏算"
+        )
+
     result = {
         "character": context.get("character", ""),
         "slice_count": len(slices),
+        "phase_profile": context.get("phase_profile"),
+        "scope_distribution": scope_counts,
+        "note": note,
         "slices": {
             phase: {
                 "metrics": metrics,

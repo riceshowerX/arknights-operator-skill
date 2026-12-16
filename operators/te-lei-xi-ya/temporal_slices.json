@@ -1,33 +1,55 @@
 {
   "character": "特蕾西娅",
   "slice_count": 1,
+  "phase_profile": {
+    "primary_phase": "babel",
+    "candidates": [
+      "babel",
+      "resurrected",
+      "rhodes"
+    ],
+    "confidence": "medium",
+    "source": "现时描述「对于特蕾西娅来说，“文明的存续”存在限制，而现在的我，的确可以阅览其中存储的一切信息」→ babel（履历: babel→resurrected→rhodes）",
+    "scope": "corpus"
+  },
+  "scope_distribution": {
+    "line": 5,
+    "corpus": 33
+  },
+  "note": "",
   "slices": {
     "babel": {
       "metrics": {
-        "line_count": 20,
-        "avg_sentence_length": 19.4,
-        "ellipsis_pct": 35.0,
+        "line_count": 5,
+        "avg_sentence_length": 18.2,
+        "ellipsis_pct": 60.0,
         "exclamation_pct": 0.0,
         "negation_pct": 40.0,
-        "self_reference_freq": 1.55,
+        "self_reference_freq": 2.0,
         "speech_act_distribution": {
-          "commit": 3,
-          "evade": 3,
-          "comfort": 1,
-          "presence": 2
+          "commit": 1
         },
         "interlocutor_distribution": {
           "博士": 3,
-          "unknown": 17
+          "unknown": 2
         }
       },
-      "line_count": 20
+      "line_count": 5,
+      "phase_eligibility": {
+        "eligible": true,
+        "reason": "",
+        "low_confidence_ratio": 0.0,
+        "line_count": 5
+      }
     }
   },
   "temporal_rules": [],
   "rule_count": 0,
+  "rules_skipped": {
+    "整体": "只有 1 个时期切片，无法做时期对比"
+  },
   "emotion_arc": {
     "arc": "insufficient_data",
-    "reason": "仅有 1 个时期，需要至少 3 个"
+    "reason": "仅有 1 个时期切片，需要至少 3 个"
   }
 }

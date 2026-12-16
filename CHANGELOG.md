@@ -6,6 +6,76 @@
 
 ---
 
+## [3.8.0] — 2026-12-16
+
+主题：**把「角色主时期」从猜词改成档案时间线，并为每个时期结论标注粒度**。
+3.7.1 修掉了会静默出错的口子，但复查仍发现四类结构性问题：时期靠词表逐句猜（W 的 38 条语音里
+强标记命中数为 0，只能全判 `low` 或退回默认值）、`infer_phase_ensemble` 接了生产但强标记会被
+"语料归属 + 默认值"的合计权重压掉、`semantic_matcher` 是死代码、`--interactive` 只覆盖 `low/unknown`
+而真正该复核的「语料级归属」行（标 `medium`）完全进不来。
+
+### Added
+- **角色级时期档案 `PhaseProfile`**（`phase_inferrer.py`）：`infer_phase_profile()` 从干员档案抽出
+  「现时锚点 → 阵营 → 履历起源期 → 默认值」四级判定，输出 `primary_phase` / `candidates`（履历时间线）/
+  `confidence` / `source` / `scope`。W 判为 `rhodes`（「与罗德岛达成合作共识，并持续至今」），
+  履历完整保留 `babel→integration→chernobog→resurrected→rhodes`；特蕾西娅判为 `babel`。
+- **`extract_phase_timeline()`**：按叙事顺序抽时期序列，同一句内按 `PHASE_ORDER` 排序，
+  解决「跨三个时期被压成一个时期」的问题。
+- **`phase_scope` 粒度字段**（行级）：`line`（这句有证据）/ `corpus`（整个角色处在此时期）/
+  `prior`（只有默认值）。`context.json` 顶层新增 `phase_profile`，`stats` 新增
+  `phase_scope_distribution`；`temporal_slicer` 只接受 `phase_scope == "line"` 的行，
+  并输出 `scope_distribution` 与 `note`。
+- **`--semantic` 开关**（`speech_act_analyzer.py`，默认关闭）：原型句相似度兜底，
+  阈值 `0.40`，置信度上限 `0.5`，标签 `source="semantic"`。按实测精度决定默认关闭——
+  开启后 W 多出 7 条标签，但「你会感染的」会被判成宽慰，混进生产数据反而降低可信度。
+- **`--interactive` 接入 pipeline**：`pipeline.py` 新增同名开关，stdin/stdout 直通，
+  并在提示里带 `[idx/total]` 进度。
+- **`tests/test_v380.py`**（96 个用例）：时期档案四条判定路径、时间线抽取、scope 分级、
+  语义兜底阈值与"不进画像"、切片顺序退化、CLI 退出码、PRTS 重试策略、解析器嵌套模板、
+  行为链/情绪不对称/行为规则、人工复核覆盖面。
+
+### Fixed
+- **强标记被先验压掉（P0，`phase_inferrer.infer_phase_ensemble`）**：W 的「特蕾西娅」是 2.5 的强标记，
+  却输给「档案时间线 2.0 + 默认时期 1.5 = 3.5」，一条明确提到巴别塔时期的台词被判成 `rhodes`。
+  现在权重不跨层相加：行内证据 ≥2.0 时只在行内选赢家，先验仅作兜底。
+- **跨时期台词冒充铁证（P1）**：一句台词同时命中两个时期的强标记（「在切尔诺伯格，赦罪师带走了她」）
+  时取时序靠前者但降为 `low`，`source` 写「时期冲突」，不再给 `medium`。
+- **归档阵营被当成履历起源（P1，`infer_phase_profile`）**：`faction=罗德岛` 会先进 `candidates`，
+  再被「无现时锚点 → 取起源期」选中，把已故角色判成 `rhodes`。现在归档归属不写入履历。
+- **他人旁白误当现时锚点（P1）**：特蕾西娅档案里「可是时至今日，罗德岛已经不可能再完全置身事外」
+  是凯尔希的评述。`_current_phase_from_texts` 要求句子必须提到角色名才采信。
+- **切片退化时文案自相矛盾（P2，`temporal_slicer.detect_emotion_arc`）**：`context.json` 自 3.8.0 起
+  不再写 `timeline`，`ordered_phases` 恒为空，于是 1 个切片也输出「仅有 0 个时期」。新增
+  `_order_phases()`，timeline 缺失时按 `PHASE_ORDER` 排序。
+- **`analyze_regex_safety` 误报（P2，`shared_utils._REDOS_DANGEROUS`）**：删掉「捕获组内量词 + 组外量词」
+  与「多个 `\d` 量词」两条文本规则——它们把 `(\d+\.\d+)+`、`\d{4}-\d{2}-\d{2}` 判成危险。
+  两种结构是否有风险取决于组内有无分隔符，AST 的 `_is_pure_quantifier_chain` 已能区分。
+- **样例数据污染（P1，`operators/`）**：`w/operator_data.json` 的 V009 是 `{{DrName` 截断残留、
+  特蕾西娅样例的 `source_url` 是 `%!E(MISSING)` 二次格式化残留、V035 有模板残留。
+  两者都用新解析器从 PRTS 重抓（W 38 条 / 魔王 38 条，模板残留 0），并重生成全部产物。
+- **话语行为规则覆盖（`speech_act_rules.json`）**：补 2 条威胁规则（数到三 / 最后通牒 / 投降的机会），
+  W 的「我数到三，你们还有投降的机会」不再只能靠语义兜底。
+
+### Changed
+- **`PHASE_ORDER` 改为剧情时序**：`early→babel→integration→chernobog→resurrected→rhodes`。
+  **这是 breaking change**：旧序把整合运动/切尔诺伯格排在巴别塔之前，会让
+  `compute_relation_trajectories` 判反关系方向（"关系变好"判成"变差"）。重跑即修正。
+- `CHAPTER_PHASE_MAP`：0–3 章→`chernobog`、4–6 章→`integration`、7 章→`chernobog`、8–9 章→`babel`（原 0–7 一律 `early`）。
+- `FACTION_CATEGORY_PHASE` 删除拉特兰/莱塔尼亚/乌萨斯/炎国/汐斯塔等**地区**映射（出身地不是时期），罗德岛改指 `rhodes`。
+- `OPERATOR_DEFAULT_PHASE["W"]` 由 `babel` 改为 `rhodes`（默认值取「现时」，babel 由履历时间线表达）。
+- **`context.schema.json` 升 1.1.0**：新增行级 `phase_scope`、顶层 `phase_profile`、`stats` 四个分布字段。
+- 版本 3.8.0；测试 **564 passed**，行覆盖率 **70.19%**（4376/5971）、分支 **63.64%**（1801/2830），
+  CI 门禁 `--cov-fail-under` 由 58 提到 66。
+
+### Known limitations
+- 时期仍不是剧情时间线：没有强标记、档案也没有现时锚点的台词只能记 `corpus`/`prior`，
+  这是如实标注而非缺陷；`confidence=low` 的档案结论要用 `candidates` 读，不要只读 `primary_phase`。
+- `semantic_matcher` 已接入 `speech_act_analyzer`（`--semantic`），但仍未进 `dialogue_fingerprint`。
+- 话语行为标签覆盖率：W 的 46 条非档案行中 24 条有规则标签（52%），其余需人工或语义兜底。
+- GitHub Social Preview 没有公开 API，仓库首页缩略图只能手动上传 `docs/assets/social-preview.png`。
+
+---
+
 ## [3.7.1] — 2026-12-16
 
 主题：**堵住会静默产出错误档案的两个口子**。3.7.0 把阶段推断的口径修对了，但复查发现

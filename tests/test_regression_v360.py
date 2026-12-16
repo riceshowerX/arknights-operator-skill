@@ -156,7 +156,7 @@ class TestStoryDoubleRead:
     def _capture(monkeypatch, work: Path) -> list[list[str]]:
         calls: list[list[str]] = []
 
-        def fake_run_tool(tool_name, args, description=""):
+        def fake_run_tool(tool_name, args, description="", **_kwargs):
             calls.append([tool_name, *args])
             return True
 
@@ -666,7 +666,12 @@ class TestEndToEndSmoke:
             f"剧情行未进入 context.json: 期望 {expected_story}, 实得 {distribution}"
         )
         assert distribution["voice"] == 38
-        assert distribution["archive"] == 8
+        # 3.8.0 的解析器不再在 {{VoiceData/word}} 处截断档案，W 的档案由 8 段
+        # 变成 9 段（末尾那封「你果然……」的单列出来）。段数会随解析完整度变，
+        # 所以断言下限 + 与 operator_data.json 自己的段落数一致。
+        operator_data = load_json_safe(w_pipeline_dir["dir"] / "operator_data.json")
+        expected_archive = len(operator_data.get("archives") or [])
+        assert distribution["archive"] == expected_archive >= 8
 
     def test_analyze_produces_four_non_empty_artifacts(self, w_pipeline_dir):
         result = w_pipeline_dir["analyze"]

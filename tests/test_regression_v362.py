@@ -58,7 +58,7 @@ class TestOutputDirContract:
         out.mkdir()
         calls: list[list[str]] = []
 
-        def fake_run_tool(tool_name, args, description=""):
+        def fake_run_tool(tool_name, args, description="", **_kwargs):
             calls.append([tool_name, *args])
             return True
 
@@ -111,7 +111,7 @@ class TestPipelineBootstrap:
     def _capture(monkeypatch) -> list[list[str]]:
         calls: list[list[str]] = []
 
-        def fake_run_tool(tool_name, args, description=""):
+        def fake_run_tool(tool_name, args, description="", **_kwargs):
             calls.append([tool_name, *args])
             return True
 
@@ -518,7 +518,8 @@ class TestMiscV362:
         assert data["slug"]
         assert "source_url" in data
 
-    def test_w_default_phase_is_babel(self):
+    def test_w_default_phase_is_current_rhodes(self):
+        """3.8.0 起默认时期取「现时」：W 的履历从巴别塔一路到罗德岛，当前是 rhodes"""
         from constants import OPERATOR_DEFAULT_PHASE
 
-        assert OPERATOR_DEFAULT_PHASE["W"] == "babel"
+        assert OPERATOR_DEFAULT_PHASE["W"] == "rhodes"

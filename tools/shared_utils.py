@@ -318,12 +318,14 @@ _MAX_TOTAL_QUANTIFIERS = 20  # 单条正则中量词总数上限
 # v3.7.0：捕获组后跟量词只在「组内已有量词」时才危险（(a+)+ / (\d{2,})*）；
 # 组内仅交替不算（(a|b)+ 是安全的），交替是否重叠交给 AST 判定，
 # 避免把 (ab)+ 这类正常写法一律判成 ReDoS。
+# v3.8.0：删掉「组内量词 + 组外量词」这条捕获组正则，以及「多个 \d 量词」那条 ——
+# 前者把 (\d+\.\d+)+ 这种有分隔符的常见正则误判（实测可复现），后者误判
+# \d{4}-\d{2}-\d{2}。两种结构是否危险取决于「组内有无强制分隔符」，
+# AST 的 _is_pure_quantifier_chain 已能准确区分，文本正则只会添乱。
 _REDOS_DANGEROUS = re.compile(
-    r"\((?!\?)[^)]*(?:[*+]|\{\d+,?\d*\})[^)]*\)[+*{]|"  # 组内已有量词，组外再量词
     r"\.\*\.\*|"  # 连续贪婪匹配
     r"\(\?:\.\*\)\*|"  # 非捕获组贪婪匹配后跟量词
-    r"\(\.\*\)[+*]|"  # 捕获组贪婪匹配后跟量词
-    r"\\d[+*{].*\\d[+*{]"  # 多个量词修饰的 \d 类
+    r"\(\.\*\)[+*]"  # 捕获组贪婪匹配后跟量词
 )
 
 
@@ -364,6 +366,36 @@ def analyze_regex_safety(pattern: str) -> list[str]:
         return risks
 
     quantified_group_depth = 0
+
+    def _has_quantifier(sub) -> bool:
+        """子模式（含一层子组）内是否出现量词"""
+        for op, av in sub:
+            if op in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
+                return True
+            if op == _sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4 and _has_quantifier(av[3]):
+                return True
+        return False
+
+    def _is_pure_quantifier_chain(sub) -> bool:
+        """子模式是否「只有量词」（不含字面/字符类分隔符）
+
+        ``(a+)+`` / ``(?:a+)+`` / ``(a+a+)+`` 属于这一类 —— 同一串字符可以
+        在任意位置切分给各次迭代，回溯指数级。
+        ``(ab+)+`` / ``(\\d+\\.\\d+)+`` 有强制分隔符（a / .），每次迭代的切分
+        唯一，最多多项式级，不在此列，避免把正常正则误判为危险。
+        """
+        seen_quant = False
+        for op, av in sub:
+            if op in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
+                seen_quant = True
+                continue
+            if op == _sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+                if _is_pure_quantifier_chain(av[3]):
+                    seen_quant = True
+                    continue
+                return False
+            return False
+        return seen_quant
 
     def _serialize(sub) -> str:
         """把 AST 子模式还原成近似正则文本，用于判断分支重叠。"""
@@ -452,25 +484,19 @@ def analyze_regex_safety(pattern: str) -> list[str]:
                 sub = repeat_args[2]
 
                 # 检查子模式内部是否包含量词 → 嵌套量词
-                has_inner_quant = False
-                for sub_item in sub:
-                    if sub_item[0] in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
-                        has_inner_quant = True
-                        break
-                    # 子模式中的组可能包含量词
-                    if sub_item[0] == _sre_parse.SUBPATTERN:
-                        sub_sub = sub_item[1]
-                        if isinstance(sub_sub, tuple) and len(sub_sub) >= 4:
-                            inner = sub_sub[3]
-                            for ii in inner:
-                                if ii[0] in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
-                                    has_inner_quant = True
-                                    break
+                has_inner_quant = _has_quantifier(sub)
 
                 if has_inner_quant:
                     quantified_group_depth += 1
                     if quantified_group_depth > _MAX_QUANTIFIED_GROUPS:
                         risks.append(f"嵌套量词层数 {quantified_group_depth} > {_MAX_QUANTIFIED_GROUPS}")
+
+                # 量词重复的子模式是「纯量词链」（如 (a+)+ / (?:a+)+ / (a+a+)+）：
+                # 每次迭代的切分点都不唯一，回溯呈指数级。
+                # 旧实现只靠 _REDOS_DANGEROUS 的文本正则，捕获组 (a+)+ 能命中，
+                # 非捕获组 (?:a+)+ / (?:ab+)* 这类就漏了。
+                if _is_pure_quantifier_chain(sub) and has_inner_quant:
+                    risks.append("量词直接嵌套（如 (?:a+)+），同一段文本可被任意切分，存在指数级回溯风险")
 
                 # 量词修饰的子模式内含重叠选择支 → 指数级回溯（(?:a|aa)+$）
                 if _has_quantified_overlap(sub):
@@ -503,7 +529,8 @@ def analyze_regex_safety(pattern: str) -> list[str]:
     if total_quantifiers > _MAX_TOTAL_QUANTIFIERS:
         risks.append(f"量词总数 {total_quantifiers} > {_MAX_TOTAL_QUANTIFIERS}")
 
-    return risks
+    # 同一条风险可能被文本正则与 AST 各命中一次：去重且保持首次出现顺序
+    return list(dict.fromkeys(risks))
 
 
 def safe_compile_regex(pattern: str, max_length: int = 500) -> re.Pattern | None:
@@ -542,7 +569,7 @@ def safe_compile_regex(pattern: str, max_length: int = 500) -> re.Pattern | None
 # ──────────────────────────────────────────────
 
 # 当前支持的 schema 版本
-_CONTEXT_SCHEMA_VERSION = "1.0.0"
+_CONTEXT_SCHEMA_VERSION = "1.1.0"
 
 # AnnotatedLine id 格式: V001 / S001 / A001
 _LINE_ID_RE = re.compile(r"^[VSA]\d{3,}$")
@@ -627,6 +654,9 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
                     errors.append(
                         f"annotated_lines[{i}].context.phase_confidence={confidence!r} 不在 high/medium/low/unknown 中"
                     )
+                scope = ctx.get("phase_scope")
+                if scope is not None and scope not in ("line", "corpus", "prior"):
+                    errors.append(f"annotated_lines[{i}].context.phase_scope={scope!r} 不在 line/corpus/prior 中")
             elif ctx is None:
                 errors.append(f"annotated_lines[{i}].context 为 null")
 

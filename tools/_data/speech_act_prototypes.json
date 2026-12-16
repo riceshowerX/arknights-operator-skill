@@ -1,0 +1,146 @@
+{
+  "_comment": "话语行为原型句库。规则正则覆盖不到「含蓄表达」时，用 TF-IDF 余弦相似度找最近的句式原型。阈值 0.40 按 W 的 38 条语音实测：0.34 会给 13 条低质标签（「真是优哉游哉」→宽慰），0.45 只剩 2 条、0.50 一条不剩，0.40 保留 6 条且集中在疑问/宽慰这类真能对上语义的句子。TF-IDF 对中文短句的区分力有限，所以语义标签只写进行级 speech_acts、置信度上限 0.5，不参与画像统计（见 build_speech_act_profile）。",
+  "threshold": 0.4,
+  "prototypes": [
+    {
+      "type": "invite",
+      "label": "邀请",
+      "text": "要不要一起去看看？"
+    },
+    {
+      "type": "invite",
+      "label": "邀请",
+      "text": "我们走吧，跟上。"
+    },
+    {
+      "type": "invite",
+      "label": "邀请",
+      "text": "你也一起来吗？"
+    },
+    {
+      "type": "question",
+      "label": "发问",
+      "text": "你为什么这样说？"
+    },
+    {
+      "type": "question",
+      "label": "发问",
+      "text": "这是什么意思？"
+    },
+    {
+      "type": "question",
+      "label": "发问",
+      "text": "真的可以吗？"
+    },
+    {
+      "type": "question",
+      "label": "质问",
+      "text": "你凭什么替我做决定？"
+    },
+    {
+      "type": "commit",
+      "label": "承诺",
+      "text": "我会处理好的。"
+    },
+    {
+      "type": "commit",
+      "label": "承诺",
+      "text": "交给我吧。"
+    },
+    {
+      "type": "commit",
+      "label": "承诺",
+      "text": "我答应你，一定办到。"
+    },
+    {
+      "type": "comfort",
+      "label": "宽慰",
+      "text": "别担心，有我在。"
+    },
+    {
+      "type": "comfort",
+      "label": "宽慰",
+      "text": "这不是你的错。"
+    },
+    {
+      "type": "comfort",
+      "label": "安抚",
+      "text": "先去休息吧，剩下的我来。"
+    },
+    {
+      "type": "evade",
+      "label": "回避",
+      "text": "这个嘛……谁知道呢。"
+    },
+    {
+      "type": "evade",
+      "label": "回避",
+      "text": "也许吧，我记不清了。"
+    },
+    {
+      "type": "evade",
+      "label": "回避",
+      "text": "你要这么想，我也没办法。"
+    },
+    {
+      "type": "restrain",
+      "label": "克制",
+      "text": "我没事，不用管我。"
+    },
+    {
+      "type": "restrain",
+      "label": "克制",
+      "text": "算了，没什么好说的。"
+    },
+    {
+      "type": "restrain",
+      "label": "克制",
+      "text": "……就这样吧。"
+    },
+    {
+      "type": "presence",
+      "label": "存在确认",
+      "text": "我在这里，不会走。"
+    },
+    {
+      "type": "presence",
+      "label": "记忆承诺",
+      "text": "我会记住的。"
+    },
+    {
+      "type": "presence",
+      "label": "告别",
+      "text": "那么，再见了。"
+    },
+    {
+      "type": "directive",
+      "label": "命令/指令",
+      "text": "走，现在就走。"
+    },
+    {
+      "type": "directive",
+      "label": "命令/指令",
+      "text": "别动，站在原地。"
+    },
+    {
+      "type": "directive",
+      "label": "命令/指令",
+      "text": "立刻去办，别问为什么。"
+    },
+    {
+      "type": "threat",
+      "label": "威胁/挑衅",
+      "text": "你最好想清楚再说话。"
+    },
+    {
+      "type": "threat",
+      "label": "威胁/挑衅",
+      "text": "别逼我把话说难听。"
+    },
+    {
+      "type": "threat",
+      "label": "威胁/挑衅",
+      "text": "会有代价的，你等着看。"
+    }
+  ]
+}

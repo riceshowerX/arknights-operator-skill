@@ -8,7 +8,7 @@
 
 **把 PRTS 上的公开语料，蒸馏成可运行、可验证、可回滚的角色档案**
 
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-101216.svg" alt="License"></a> <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-2F5D8A.svg" alt="Python"></a> <a href="tests/"><img src="https://img.shields.io/badge/tests-465%20passed-2F8A5B.svg" alt="Tests"></a> <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-65%25-E4572E.svg" alt="Coverage"></a> <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Linux%20%2B%20Windows-4A5058.svg" alt="CI"></a> <a href="SKILL.md"><img src="https://img.shields.io/badge/compatible-AgentSkills-6B7280.svg" alt="AgentSkills"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-101216.svg" alt="License"></a> <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-2F5D8A.svg" alt="Python"></a> <a href="tests/"><img src="https://img.shields.io/badge/tests-564%20passed-2F8A5B.svg" alt="Tests"></a> <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-70%25-E4572E.svg" alt="Coverage"></a> <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Linux%20%2B%20Windows-4A5058.svg" alt="CI"></a> <a href="SKILL.md"><img src="https://img.shields.io/badge/compatible-AgentSkills-6B7280.svg" alt="AgentSkills"></a>
 
 <sub>MIT · Python 3.10+ · 脚本零第三方依赖 · 生成环节需要 AI Agent</sub>
 
@@ -98,28 +98,41 @@ operators/<slug>/
 └── versions/                # 历史版本归档，支持回滚
 ```
 
-`context.json` 不只存结论，也存结论的置信度。W 在 v3.7.0 下的真实统计（38 条语音都没有时期证据，于是**不编时期**）：
+`context.json` 不只存结论，也存**结论的粒度**。W 的真实统计（v3.8.0，55 行 = 38 条语音 + 9 段档案 + 8 条剧情）：
 
 ```json
 {
-  "total_lines": 47,
-  "phase_distribution": {"babel": 38},
-  "phase_confidence_distribution": {"low": 38},
-  "phase_source_distribution": {"先验归属(干员默认)": 38},
-  "phase_low_confidence_ratio": 1.0
-}
-```
-
-同一份数据不会生成「早期 ↔ 复活」的对比规则，而是写清为什么没有：
-
-```json
-{
-  "rule_count": 0,
-  "rules_skipped": {
-    "整体": "只有 1 个时期切片，无法做时期对比；且该切片的多数行只是默认时期归属"
+  "total_lines": 55,
+  "phase_profile": {
+    "primary_phase": "rhodes",
+    "candidates": ["babel", "integration", "chernobog", "resurrected", "rhodes"],
+    "confidence": "medium",
+    "source": "现时描述「…与罗德岛达成合作共识，并持续至今」→ rhodes（履历: babel→integration→chernobog→resurrected→rhodes）"
+  },
+  "phase_distribution": {"babel": 9, "rhodes": 37},
+  "phase_scope_distribution": {"line": 9, "corpus": 37},
+  "phase_source_distribution": {
+    "行内证据": 1,
+    "剧情元数据(story_extractor)": 8,
+    "语料归属(档案时间线)": 37
   }
 }
 ```
+
+关键是 `phase_scope`：V008 提到「特蕾西娅」，是**行级**证据（`line`）；其余 37 条语音没有时期线索，
+标 `corpus`——它们属于「W 现在处在 rhodes 时期」，不等于「这句话证明了时期」。
+两种结论混在一起时，下游的时序工具会做假对比，所以 `temporal_slicer` 只吃 `line`：
+
+```json
+{
+  "slice_count": 1,
+  "scope_distribution": {"line": 9, "corpus": 37},
+  "rule_count": 0,
+  "rules_skipped": {"整体": "只有 1 个时期切片，无法做时期对比"}
+}
+```
+
+`--interactive` 可以把 `corpus` 行逐条过一遍人工：回车保留、输入时期 id 覆盖（改后自动升为 `high` + `line`）、`q` 结束。
 
 ---
 
@@ -140,7 +153,7 @@ pip install -e ".[dev]"     # 加 pytest / ruff / mypy，用于跑测试
 不克隆也可以直接装打包好的 wheel（版本号与 [Releases](https://github.com/riceshowerX/arknights-operator-skill/releases) 页一致）：
 
 ```bash
-V=3.7.1
+V=3.8.0
 pip install "https://github.com/riceshowerX/arknights-operator-skill/releases/download/v$V/arknights_operator_skill-$V-py3-none-any.whl"
 ```
 
@@ -158,7 +171,8 @@ arknights-distill --name W --slug w --output-dir /tmp/w-demo --step full --skip-
 产物写在 `/tmp/w-demo`：11 个脚本产物（含 `meta.json` 与 `SKILL.md`）加一个 `versions/` 归档。要做真实还原，用 `--step fetch` 自己抓完整语料。
 
 > [!NOTE]
-> `operators/` 下的两个档案是 **v3.6.x 生成的历史演示产物**，`context.json` 的阶段字段仍是旧逻辑（W 为 `early`），也没有 `phase_confidence`。用 v3.7.1 重跑上面的命令即可得到带置信度的产物。
+> `operators/` 下的两个档案已用 v3.8.0 重新生成：W 55 行（`rhodes` 现时 + `babel` 履历）、特蕾西娅 47 行（`babel`），
+> 数据均从 PRTS 重抓，模板残留为 0。想复现上面的数字，直接跑 `--skip-fetch` 即可。
 > 这里没有替换它们，是因为样例里的 `knowledge.md` / `persona.md` 属人工环节，离线重跑无法重建。
 
 ### 3. 蒸馏一个新角色
@@ -213,9 +227,9 @@ git clone https://github.com/riceshowerX/arknights-operator-skill ~/.openclaw/sk
 ### 5. 跑测试
 
 ```bash
-python -m pytest tests/ -q                    # 465 passed
+python -m pytest tests/ -q                    # 564 passed
 python -m ruff check tools/ tests/            # All checks passed
-python -m pytest --cov=tools --cov-branch     # 行 68.56% / 分支 58.81%
+python -m pytest --cov=tools --cov-branch     # 行 70.19% / 分支 63.64%
 ```
 
 ---
@@ -355,8 +369,8 @@ flowchart LR
 
 | 项目 | 现状 | 怎么验证 |
 |---|---|---|
-| 测试 | **465 个用例全通过** | `python -m pytest tests/ -q` |
-| 覆盖率 | 行 **68.56%** / 分支 **58.81%** / 综合 **65.42%** | `pytest --cov=tools --cov-branch` |
+| 测试 | **564 个用例全通过** | `python -m pytest tests/ -q` |
+| 覆盖率 | 行 **70.19%** / 分支 **63.64%** | `pytest --cov=tools --cov-branch` |
 | 覆盖率门禁 | CI `--cov-fail-under=58` | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | 静态检查 | ruff 0 违规，`format --check` 通过 | `ruff check tools/ tests/` |
 | 类型检查 | mypy 22 个文件 0 错误（CI 阻断项） | `python -m mypy tools/` |
@@ -394,10 +408,15 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 
 按影响排序的具体短板：
 
-1. **阶段推断是启发式，不是时间线对齐。** 词表 + 章节代码 + 干员分类，没有强标记的行只能是 `low`。W 的 38 条语音全部落在这一档——这是如实标注，不是修好了。
+1. **阶段推断是「档案时间线 + 行级证据」两级，不是剧情对齐。** 角色主时期由档案里的现时锚点决定（W→`rhodes`），
+   单条台词只有在命中时期专有名词时才算行级证据（W 的 38 条语音里只有 1 条）。没有证据的行标 `corpus` 而不是编一个时期，
+   所以 `phase_distribution` 里 `rhodes` 占多数——它描述的是「角色现在在哪」，不是「这句话发生在哪」。
+   一句话跨越两个时期时（「在切尔诺伯格，赦罪师带走了她」）会标 `low` + 「时期冲突」，不当铁证。
 2. **语音文本多于剧情文本，带来场景偏差。** 语音是独白式、短句、对玩家说话；剧情里她才真正与人交锋。语料比例失衡时，人格会偏向「语音里的她」。
 3. **关系抽取受名库限制。** 自 v3.6.1 起有三层证据（说话人限定 / 行内对话对象 / 同行提及），但称呼不在 `operator_db.json` 里仍会漏检，可用 `--operator-db` 补。
-4. **含蓄、反讽、留白抓不住。** 词典方法对「说反话」几乎无能，这类表达需要人工复核。
+4. **含蓄、反讽、留白抓不住。** 词典方法对「说反话」几乎无能。`--semantic` 提供原型句相似度兜底，但实测精度不够
+   （「你会感染的」会被判成宽慰），所以**默认关闭**，标签也不进画像统计；这类表达仍然需要人工复核。
+5. **话语行为标签覆盖率约一半。** W 的 46 条非档案行里有 24 条能命中规则，其余空白——空白是如实结果，不是漏算。
 
 完整评估、算法依据与对话测试记录见 [`docs/FIDELITY.md`](docs/FIDELITY.md)。
 
@@ -449,7 +468,7 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 │   └── _data/              # 领域资产（词典、规则、schema）
 ├── tools/_prompts/         # 给 AI Agent 的生成模板（随 wheel 分发）
 ├── operators/              # 已蒸馏的角色档案（含两个演示样例）
-├── tests/                  # 465 个用例 + 覆盖率基线
+├── tests/                  # 564 个用例 + 覆盖率基线
 ├── docs/                   # 设计与产物文档
 ├── SKILL.md                # Agent 使用协议
 ├── AGENTS.md               # 工程约定（给贡献者与 Agent）
@@ -479,9 +498,12 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 | P1 | 关系抽取召回（对话对象 / 共现 / 说话人限定三层证据） | ✅ v3.6.1 |
 | P1 | 阶段推断带置信度，下游拒绝伪对比 | ✅ v3.7.0 |
 | P1 | 两个核心验证器覆盖率 ≥65% | ✅ v3.7.0（75.4% / 67.6%） |
-| P2 | `semantic_matcher` 接入主管线 | 设计中 |
-| P2 | 阶段推断接入剧情时间线，替代纯词表 | 待设计 |
-| P2 | `prts_client` / `game_data_parser` 覆盖率提升（当前 40.5% / 39.2%） | 待做 |
+| P1 | 角色主时期改用档案时间线 + 粒度标注（`phase_profile` / `phase_scope`） | ✅ v3.8.0 |
+| P1 | `semantic_matcher` 接入生产（`--semantic`，默认关闭） | ✅ v3.8.0 |
+| P1 | `cli` / `prts_client` / `game_data_parser` 覆盖率（36% / 44% / 49% → 90% / 81% / 59%） | ✅ v3.8.0 |
+| P2 | 语义兜底精度（TF-IDF 对中文短句区分力不足，现仅作可选） | 待换模型 |
+| P2 | 阶段推断接入剧情时间线，替代词表 | 待设计 |
+| P2 | `story_extractor` / `pipeline` 覆盖率提升（54.6% / 56.3%） | 待做 |
 | P3 | 更多角色样例、跨阵营回归语料 | 欢迎贡献 |
 
 想认领其中任何一项，先在 Issue 里说一声，避免撞车。
@@ -502,7 +524,7 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 
 - 本项目是**非官方同人项目**，与鹰角网络（Hypergryph）无任何关联，未获其授权或认可。
 - 《明日方舟》及其角色、文本、设定的版权归鹰角网络所有。本仓库仅存储由公开 Wiki 整理的结构化数据，用于学习与研究。
-- 仓库内两个样例为**格式演示用摘录**（`operators/w` 54 行、`operators/te-lei-xi-ya` 20 行），不含完整语料；完整数据请自行抓取。如权利人认为仍有不当，请开 Issue，我们会在确认后立即移除。
+- 仓库内两个样例为**格式演示用摘录**（`operators/w` 55 行、`operators/te-lei-xi-ya` 47 行），不含完整语料；完整数据请自行抓取。如权利人认为仍有不当，请开 Issue，我们会在确认后立即移除。
 - **禁止商用**，禁止用于冒充官方、误导他人或任何违法用途。
 - 生成的角色档案可能与官方设定存在偏差，请以官方内容为准。
 - 代码以 MIT 协议开源；游戏文本与设定的权利归原权利人。

@@ -1,50 +1,107 @@
 {
   "mode": "contextual",
   "character": "W",
-  "global_edges": 6,
-  "global_nodes": 6,
-  "inferred_edges": 18,
+  "summary": {
+    "character": "W",
+    "edge_count": 9,
+    "by_type": {
+      "mention": 4,
+      "dialogue": 3,
+      "affection": 2
+    },
+    "typed_edge_count": 2,
+    "inferred_edge_count": 22,
+    "phase_count": 2,
+    "trajectory_count": 8,
+    "top_relations": [
+      {
+        "from": "W",
+        "to": "博士",
+        "type": "dialogue",
+        "strength": 0.55
+      },
+      {
+        "from": "W",
+        "to": "凯尔希",
+        "type": "mention",
+        "strength": 0.52
+      },
+      {
+        "from": "W",
+        "to": "坚强的孩子",
+        "type": "dialogue",
+        "strength": 0.51
+      },
+      {
+        "from": "W",
+        "to": "孱弱的孩子",
+        "type": "dialogue",
+        "strength": 0.35
+      },
+      {
+        "from": "W",
+        "to": "博士",
+        "type": "mention",
+        "strength": 0.28
+      }
+    ]
+  },
+  "global_edges": 9,
+  "global_nodes": 7,
+  "inferred_edges": 22,
   "phase_graphs": {
-    "early": 4,
-    "babel": 2
+    "rhodes": 6,
+    "babel": 4
   },
   "trajectories": [
     {
       "from": "W",
       "to": "凯尔希",
       "type": "mention",
-      "evolution": "仅在early时期出现后消失"
+      "evolution": "在rhodes时期新出现"
     },
     {
       "from": "W",
       "to": "博士",
       "type": "dialogue",
-      "evolution": "仅在early时期出现后消失；同时early时期为mention"
+      "evolution": "从babel到rhodes逐步强化；同时rhodes时期为mention"
     },
     {
       "from": "W",
       "to": "博士",
       "type": "mention",
-      "evolution": "仅在early时期出现后消失；同时early时期为dialogue"
+      "evolution": "在rhodes时期新出现；同时babel时期为dialogue、rhodes时期为dialogue"
     },
     {
       "from": "W",
       "to": "坚强的孩子",
       "type": "dialogue",
-      "evolution": "在babel时期新出现"
+      "evolution": "仅在babel时期出现后消失"
     },
     {
       "from": "W",
       "to": "孱弱的孩子",
       "type": "dialogue",
-      "evolution": "在babel时期新出现"
+      "evolution": "仅在babel时期出现后消失"
+    },
+    {
+      "from": "W",
+      "to": "特蕾西娅",
+      "type": "mention",
+      "evolution": "仅在babel时期出现后消失"
     },
     {
       "from": "W",
       "to": "阿米娅",
       "type": "mention",
-      "evolution": "仅在early时期出现后消失"
+      "evolution": "在rhodes时期新出现"
+    },
+    {
+      "from": "阿米娅",
+      "to": "博士",
+      "type": "affection",
+      "evolution": "在rhodes时期新出现"
     }
   ],
-  "annotated_relations_count": 6
+  "annotated_relations_count": 9
 }
