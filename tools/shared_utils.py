@@ -622,8 +622,24 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
             if isinstance(ctx, dict):
                 if "phase" not in ctx:
                     errors.append(f"annotated_lines[{i}].context 缺少必填字段: phase")
+                confidence = ctx.get("phase_confidence")
+                if confidence is not None and confidence not in ("high", "medium", "low", "unknown"):
+                    errors.append(
+                        f"annotated_lines[{i}].context.phase_confidence={confidence!r} 不在 high/medium/low/unknown 中"
+                    )
             elif ctx is None:
                 errors.append(f"annotated_lines[{i}].context 为 null")
+
+            # speech_acts：必须是对象数组（每项含 type）；字符串数组是 3.6 之前的旧格式
+            speech_acts = line.get("speech_acts")
+            if speech_acts is not None:
+                if not isinstance(speech_acts, list):
+                    errors.append(f"annotated_lines[{i}].speech_acts 应为数组")
+                else:
+                    for j, act in enumerate(speech_acts):
+                        if not isinstance(act, dict) or not act.get("type"):
+                            errors.append(f"annotated_lines[{i}].speech_acts[{j}] 应为含 type 的对象")
+                            break
 
     # --- stats ---
     stats = data.get("stats")

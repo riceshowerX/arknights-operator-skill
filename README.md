@@ -8,7 +8,7 @@
 
 **把 PRTS 上的公开语料，蒸馏成可运行、可验证、可回滚的角色档案**
 
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-101216.svg" alt="License"></a> <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-2F5D8A.svg" alt="Python"></a> <a href="tests/"><img src="https://img.shields.io/badge/tests-410%20passed-2F8A5B.svg" alt="Tests"></a> <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-63%25-E4572E.svg" alt="Coverage"></a> <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Linux%20%2B%20Windows-4A5058.svg" alt="CI"></a> <a href="SKILL.md"><img src="https://img.shields.io/badge/compatible-AgentSkills-6B7280.svg" alt="AgentSkills"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-101216.svg" alt="License"></a> <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-2F5D8A.svg" alt="Python"></a> <a href="tests/"><img src="https://img.shields.io/badge/tests-465%20passed-2F8A5B.svg" alt="Tests"></a> <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-65%25-E4572E.svg" alt="Coverage"></a> <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Linux%20%2B%20Windows-4A5058.svg" alt="CI"></a> <a href="SKILL.md"><img src="https://img.shields.io/badge/compatible-AgentSkills-6B7280.svg" alt="AgentSkills"></a>
 
 <sub>MIT · Python 3.10+ · 脚本零第三方依赖 · 生成环节需要 AI Agent</sub>
 
@@ -137,17 +137,18 @@ pip install -e .            # 工具本体（运行期零第三方依赖）
 pip install -e ".[dev]"     # 加 pytest / ruff / mypy，用于跑测试
 ```
 
-不克隆也可以直接装 wheel：
+不克隆也可以直接装打包好的 wheel（版本号与 [Releases](https://github.com/riceshowerX/arknights-operator-skill/releases) 页一致）：
 
 ```bash
-pip install https://github.com/riceshowerX/arknights-operator-skill/releases/download/v3.7.0/arknights_operator_skill-3.7.0-py3-none-any.whl
+V=3.7.1
+pip install "https://github.com/riceshowerX/arknights-operator-skill/releases/download/v$V/arknights_operator_skill-$V-py3-none-any.whl"
 ```
 
 需要 Python 3.10+。可选 `.[full]` 会装 `pypinyin`，仅用于中文名转拼音 slug 的兜底。
 
 ### 2. 30 秒离线试跑（不联网、不抓取）
 
-仓库自带一个精简样例（`operators/w`，54 行台词摘录）：
+仓库自带一个精简样例（`operators/w`，47 行台词摘录）：
 
 ```bash
 cp -r operators/w /tmp/w-demo
@@ -157,7 +158,7 @@ arknights-distill --name W --slug w --output-dir /tmp/w-demo --step full --skip-
 产物写在 `/tmp/w-demo`：11 个脚本产物（含 `meta.json` 与 `SKILL.md`）加一个 `versions/` 归档。要做真实还原，用 `--step fetch` 自己抓完整语料。
 
 > [!NOTE]
-> `operators/` 下的两个档案是 **v3.6.x 生成的历史演示产物**，`context.json` 的阶段字段仍是旧逻辑（W 为 `early`），也没有 `phase_confidence`。用 v3.7.0 重跑上面的命令即可得到带置信度的产物。
+> `operators/` 下的两个档案是 **v3.6.x 生成的历史演示产物**，`context.json` 的阶段字段仍是旧逻辑（W 为 `early`），也没有 `phase_confidence`。用 v3.7.1 重跑上面的命令即可得到带置信度的产物。
 > 这里没有替换它们，是因为样例里的 `knowledge.md` / `persona.md` 属人工环节，离线重跑无法重建。
 
 ### 3. 蒸馏一个新角色
@@ -212,9 +213,9 @@ git clone https://github.com/riceshowerX/arknights-operator-skill ~/.openclaw/sk
 ### 5. 跑测试
 
 ```bash
-python -m pytest tests/ -q                    # 410 passed
+python -m pytest tests/ -q                    # 465 passed
 python -m ruff check tools/ tests/            # All checks passed
-python -m pytest --cov=tools --cov-branch     # 覆盖率 63.22%
+python -m pytest --cov=tools --cov-branch     # 行 68.56% / 分支 58.81%
 ```
 
 ---
@@ -354,8 +355,8 @@ flowchart LR
 
 | 项目 | 现状 | 怎么验证 |
 |---|---|---|
-| 测试 | **410 个用例全通过** | `python -m pytest tests/ -q` |
-| 覆盖率 | 行 **66.40%** / 分支 **56.49%** / 综合 **63.22%** | `pytest --cov=tools --cov-branch` |
+| 测试 | **465 个用例全通过** | `python -m pytest tests/ -q` |
+| 覆盖率 | 行 **68.56%** / 分支 **58.81%** / 综合 **65.42%** | `pytest --cov=tools --cov-branch` |
 | 覆盖率门禁 | CI `--cov-fail-under=58` | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | 静态检查 | ruff 0 违规，`format --check` 通过 | `ruff check tools/ tests/` |
 | 类型检查 | mypy 22 个文件 0 错误（CI 阻断项） | `python -m mypy tools/` |
@@ -448,7 +449,7 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 │   └── _data/              # 领域资产（词典、规则、schema）
 ├── tools/_prompts/         # 给 AI Agent 的生成模板（随 wheel 分发）
 ├── operators/              # 已蒸馏的角色档案（含两个演示样例）
-├── tests/                  # 410 个用例 + 覆盖率基线
+├── tests/                  # 465 个用例 + 覆盖率基线
 ├── docs/                   # 设计与产物文档
 ├── SKILL.md                # Agent 使用协议
 ├── AGENTS.md               # 工程约定（给贡献者与 Agent）

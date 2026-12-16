@@ -440,6 +440,7 @@ def infer_phase_ensemble(
         PhaseInferenceResult（附带 evidence / votes 详情）
     """
     votes: dict[str, float] = {}
+    evidence_votes: dict[str, float] = {}  # 只累计行内证据（不含先验）
     evidence: list[dict] = []
     evidence_weight = 0.0  # 只累计行内证据
 
@@ -448,6 +449,7 @@ def infer_phase_ensemble(
         votes[phase] = votes.get(phase, 0) + weight
         if source not in _PRIOR_SOURCES:
             evidence_weight += weight
+            evidence_votes[phase] = evidence_votes.get(phase, 0) + weight
         evidence.append(
             {
                 "source": source,
@@ -457,15 +459,19 @@ def infer_phase_ensemble(
             }
         )
 
-    # 证据1：内容正则/关键词匹配
+    # 证据2先算：行级强时期标记（专有名词）。下面的内容匹配要避开它，
+    # 否则「巴别塔」这类词会被强标记和关键词各计一次，单条短句直接冲上 high。
+    strong_hits = _strong_marker_hits(text)
+    for phase, kws in strong_hits.items():
+        _add("strong_marker", phase, f"强标记: {', '.join(kws[:5])}", _EVIDENCE_WEIGHTS["strong_marker"])
+
+    # 证据1：内容正则/关键词匹配（已由强标记命中的时期不重复计关键词票）
     content_result = infer_phase_from_content(text)
     if content_result:
-        weight_key = "content_regex" if "正则" in content_result.source else "content_keyword"
-        _add(weight_key, content_result.phase, content_result.source, _EVIDENCE_WEIGHTS[weight_key])
-
-    # 证据2：行级强时期标记
-    for phase, kws in _strong_marker_hits(text).items():
-        _add("strong_marker", phase, f"强标记: {', '.join(kws[:5])}", _EVIDENCE_WEIGHTS["strong_marker"])
+        duplicated = content_result.phase in strong_hits and "关键词" in content_result.source
+        if not duplicated:
+            weight_key = "content_regex" if "正则" in content_result.source else "content_keyword"
+            _add(weight_key, content_result.phase, content_result.source, _EVIDENCE_WEIGHTS[weight_key])
 
     # 证据3：章节代码映射
     if chapter:
@@ -495,15 +501,19 @@ def infer_phase_ensemble(
 
     # 加权投票（票数相同时取 PHASE_ORDER 靠前者，保证结果稳定）
     best_phase = max(votes, key=lambda p: (votes[p], -PHASE_SORT_INDEX.get(p, len(PHASE_SORT_INDEX))))
-    total_weight = sum(votes.values())
-    best_weight = votes[best_phase]
-    ratio = best_weight / total_weight if total_weight > 0 else 0
+    # 置信度只看「行内证据」：先验（干员默认/语料聚类）可以让结论更可信，
+    # 但不能把一条弱证据凑到 high。旧实现用含先验的加权票判档，
+    # 导致「关键词 2.0 + 默认 1.5 = 3.5」被判 high。
+    best_evidence = evidence_votes.get(best_phase, 0.0)
+    ratio = best_evidence / evidence_weight if evidence_weight > 0 else 0
+    winning_sources = {e["source"] for e in evidence if e["phase"] == best_phase and e["source"] not in _PRIOR_SOURCES}
 
-    if evidence_weight == 0:
+    if evidence_weight == 0 or best_evidence == 0:
         confidence = "low"  # 只有先验：这是归属，不是证据
-    elif ratio >= 0.5 and best_weight >= 3.0:
+    elif ratio >= 0.5 and (best_evidence >= 3.0 or (best_evidence >= 2.5 and len(winning_sources) >= 2)):
+        # 正则（3.0）单独命中已足够精确；2.5 档（强标记）需要第二个独立来源印证
         confidence = "high"
-    elif best_weight >= 2.0:
+    elif best_evidence >= 2.0:
         confidence = "medium"
     else:
         confidence = "low"
@@ -539,6 +549,28 @@ def infer_phase_ensemble(
     return result
 
 
+FACTION_PHASE_MAP: dict[str, str] = {
+    "巴别塔": "babel",
+    "罗德岛": "resurrected",
+    "整合运动": "early",
+    "卡兹戴尔": "early",
+}
+
+
+def infer_phase_from_faction(faction: str) -> PhaseInferenceResult | None:
+    """从所属势力推断时期（本地、不联网）
+
+    这是离线场景下唯一可用的默认时期来源：``--skip-fetch`` 或网络不可达时，
+    PRTS 分类标签查不到，operator_data 里的 faction 仍在。
+    """
+    if not faction:
+        return None
+    for key, phase in FACTION_PHASE_MAP.items():
+        if key in faction:
+            return PhaseInferenceResult(phase, f"阵营信息: '{faction}' → {phase}", "medium")
+    return None
+
+
 def infer_default_phase_for_operator(
     operator_name: str,
     operator_data: dict | None = None,
@@ -555,29 +587,18 @@ def infer_default_phase_for_operator(
         operator_name: 干员页面名（如 "W", "魔王"）
         operator_data: game_data_parser 输出（可选）
     """
-    # 优先级 4：PRTS 分类标签
+    # 优先级 1：PRTS 分类标签
     result = infer_phase_from_operator_categories(operator_name)
     if result and result.confidence != "low":
         return result
 
     # 备选：从 operator_data 的阵营信息推断
     if operator_data:
-        faction = operator_data.get("faction", "") or operator_data.get("所属势力", "")
-        if faction:
-            faction_lower = faction.strip()
-            faction_to_phase = {
-                "巴别塔": "babel",
-                "罗德岛": "resurrected",
-                "整合运动": "early",
-                "卡兹戴尔": "early",
-            }
-            for fkey, phase in faction_to_phase.items():
-                if fkey in faction_lower:
-                    return PhaseInferenceResult(
-                        phase,
-                        f"阵营信息: '{faction}' → {phase}",
-                        "medium",
-                    )
+        faction_result = infer_phase_from_faction(
+            str(operator_data.get("faction", "") or operator_data.get("所属势力", ""))
+        )
+        if faction_result:
+            return faction_result
 
         # 使用语音行内容聚类
         voice_texts = [vl.get("text", "") for vl in operator_data.get("voice_lines", [])]

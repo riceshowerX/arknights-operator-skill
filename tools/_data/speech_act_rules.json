@@ -172,5 +172,35 @@
     "type": "presence",
     "confidence": 0.75,
     "label": "告别"
+  },
+  {
+    "pattern": "(?:吗|么|呢)\\s*[？?]\\s*$",
+    "type": "question",
+    "confidence": 0.7,
+    "label": "发问"
+  },
+  {
+    "pattern": "[？?]\\s*$",
+    "type": "question",
+    "confidence": 0.5,
+    "label": "发问"
+  },
+  {
+    "pattern": "^(?:走|跟上|过来|别动|住手|闭嘴|滚|站住|让开)(?:吧|了|啊)?[。！!]?$",
+    "type": "directive",
+    "confidence": 0.8,
+    "label": "命令"
+  },
+  {
+    "pattern": "(?:立刻|马上|现在就)(?:去|执行|行动|出发)",
+    "type": "directive",
+    "confidence": 0.75,
+    "label": "命令"
+  },
+  {
+    "pattern": "(?:你最好|别怪|否则|不然|后果自负|拭目以待|试试看|敢.{0,8}试试)",
+    "type": "threat",
+    "confidence": 0.75,
+    "label": "威胁"
   }
 ]

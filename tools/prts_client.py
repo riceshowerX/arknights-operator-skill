@@ -14,6 +14,7 @@ PRTS Wiki API 客户端 —— 统一的 API 调用、速率限制和错误处�
 
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -130,6 +131,20 @@ def fetch_page_wikitext(page_title: str, follow_redirects: bool = True) -> str:
     return wikitext
 
 
+# 分类标签的进程内缓存：同一页面只查一次（失败也缓存，避免离线时反复重试）
+_CATEGORY_CACHE: dict[str, list[str]] = {}
+
+# 分类标签查询超时（秒）：分类只是辅助信息，不值得按 30s×5 次等下去
+CATEGORY_QUERY_TIMEOUT = 12
+
+OFFLINE_ENV = "ARKNIGHTS_OFFLINE"
+
+
+def is_offline() -> bool:
+    """是否显式声明离线（``ARKNIGHTS_OFFLINE=1``）"""
+    return os.environ.get(OFFLINE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def fetch_page_categories(page_title: str) -> list[str]:
     """获取 PRTS 页面的分类标签
 
@@ -137,15 +152,23 @@ def fetch_page_categories(page_title: str) -> list[str]:
         page_title: 页面标题
 
     Returns:
-        分类标签列表（已去掉 "分类:" 前缀）
+        分类标签列表（已去掉 "分类:" 前缀）；离线或请求失败时返回空列表
     """
+    if is_offline():
+        logger.info("离线模式：跳过分类查询 %s", page_title)
+        return []
+    cached = _CATEGORY_CACHE.get(page_title)
+    if cached is not None:
+        return list(cached)
+
     data = prts_api_get(
         {
             "action": "query",
             "titles": page_title,
             "prop": "categories",
             "cllimit": "50",
-        }
+        },
+        timeout=CATEGORY_QUERY_TIMEOUT,
     )
     categories: list[str] = []
     for page in data.get("query", {}).get("pages", {}).values():
@@ -154,6 +177,7 @@ def fetch_page_categories(page_title: str) -> list[str]:
             if title.startswith("分类:"):
                 title = title[3:]
             categories.append(title)
+    _CATEGORY_CACHE[page_title] = list(categories)
     return categories
 
 
@@ -231,6 +255,10 @@ def rate_limited_urlopen(req: urllib.request.Request, timeout: int = PRTS_REQUES
 
     对超时和 5xx 错误自动指数退避重试。
     返回响应对象，调用方负责读取和关闭。
+
+    .. deprecated::
+        3.8.0 起仓库内已无调用方（统一走 :func:`prts_api_get`）。
+        保留仅为兼容外部脚本；新代码请用 ``prts_api_get`` / ``fetch_page_wikitext``。
     """
     last_error: Exception | None = None
     for attempt in range(_MAX_RETRIES):
@@ -247,3 +275,8 @@ def rate_limited_urlopen(req: urllib.request.Request, timeout: int = PRTS_REQUES
             break
 
     raise last_error  # type: ignore[misc]
+
+
+def _reset_category_cache() -> None:
+    """清空分类缓存（测试用）"""
+    _CATEGORY_CACHE.clear()

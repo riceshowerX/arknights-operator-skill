@@ -352,7 +352,7 @@ class TestCanonChecks:
     def test_source_reliability_and_loading(self, tmp_path):
         assert canon_checker.rate_source_reliability("prts_wiki") == "high"
         assert canon_checker.rate_source_reliability("fan_work") == "low"
-        assert canon_checker.rate_source_reliability("某不明来源") == "medium"
+        assert canon_checker.rate_source_reliability("某不明来源") == "unknown"
 
         a = _write(tmp_path, "persona.md", "**种族**：萨卡兹")
         missing = tmp_path / "nope.md"

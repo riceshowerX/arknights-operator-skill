@@ -239,6 +239,10 @@ def rollback_version(slug: str, version: str, base_dir: str | None = None, backu
         if src.exists():
             shutil.copy2(src, skill_dir / file)
 
+    # 目标版本没有、当前目录仍存在的受管文件：回滚后它们会与新版本内容混在一起
+    managed_files = ["knowledge.md", "persona.md", "meta.json", "SKILL.md"]
+    stale_files = [name for name in managed_files if (skill_dir / name).exists() and not (version_dir / name).exists()]
+
     # 更新 meta.json
     if meta_path.exists():
         meta = load_json_safe(meta_path) or {}
@@ -250,11 +254,14 @@ def rollback_version(slug: str, version: str, base_dir: str | None = None, backu
     note = f"已从 {current_version} 回滚到 {version}"
     if backup_info:
         note += f"（已备份当前版本为 {backup_info['version']}）"
+    if stale_files:
+        note += f"；注意：{', '.join(stale_files)} 在该版本中不存在，仍保留在当前目录，请人工确认是否需要删除"
 
     return {
         "success": True,
         "rolled_to": version,
         "backup_created": backup_before,
+        "stale_files": stale_files,
         "note": note,
     }
 

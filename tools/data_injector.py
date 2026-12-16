@@ -95,6 +95,24 @@ def _resolve_evidence_count(relation: dict) -> int:
     return 0
 
 
+def _as_list(value: object) -> list:
+    """容错取列表：None / 字符串 / 其它类型一律视为空列表"""
+    return value if isinstance(value, list) else []
+
+
+def _as_dict(value: object) -> dict:
+    """容错取字典：None / 列表 / 其它类型一律视为空字典"""
+    return value if isinstance(value, dict) else {}
+
+
+def _fmt_num(value: object, default: float = 0.0) -> float:
+    """把可能是 None / 字符串的数值安全转成 float"""
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
 def _distribution(data: dict, key: str) -> dict:
     """双读分布统计：优先 stats.<key>，回退顶层 <key>"""
     stats = data.get("stats")
@@ -289,7 +307,7 @@ def format_relationships(data: dict) -> str:
     lines = ["### 关系图谱数据（来自 relationship_graph）\n"]
 
     # 关系列表：优先 annotated_relations，回退 relations
-    relations = data.get("annotated_relations", []) or data.get("relations", [])
+    relations = _as_list(data.get("annotated_relations")) or _as_list(data.get("relations"))
     if relations:
         lines.append("**核心关系**：")
         for r in relations[:10]:
@@ -302,24 +320,28 @@ def format_relationships(data: dict) -> str:
             lines.append(f"- **{target}**：{rel_type}（强度 {strength:.2f}，{evidence} 条证据）")
 
     # 关系演变：优先 relation_trajectories，回退 evolutions
-    evolutions = data.get("relation_trajectories", []) or data.get("evolutions", [])
+    evolutions = _as_list(data.get("relation_trajectories")) or _as_list(data.get("evolutions"))
     if evolutions:
         lines.append("\n**关系演变**：")
         for e in evolutions[:5]:
+            evolution = _as_dict(e)
             # 旧格式 evolutions: {pair, direction, delta, from_phase, to_phase}
-            if "pair" in e or "direction" in e:
-                pair = e.get("pair", e.get("target", e.get("name", "")))
-                direction = e.get("direction", "")
-                delta = e.get("delta", 0)
-                from_phase = e.get("from_phase", "")
-                to_phase = e.get("to_phase", "")
+            if "pair" in evolution or "direction" in evolution:
+                pair = evolution.get("pair", evolution.get("target", evolution.get("name", "")))
+                direction = evolution.get("direction", "")
+                delta = _fmt_num(evolution.get("delta"))
+                from_phase = evolution.get("from_phase", "")
+                to_phase = evolution.get("to_phase", "")
                 lines.append(f"- {pair}：{from_phase} → {to_phase}，关系{direction}（变化量 {delta:+.2f}）")
             # 新格式 relation_trajectories: {target, trajectory: [{phase, strength}]}
             else:
-                target = e.get("target", e.get("name", ""))
-                trajectory = e.get("trajectory", [])
+                target = evolution.get("target", evolution.get("name", ""))
+                trajectory = _as_list(evolution.get("trajectory"))
                 if trajectory:
-                    traj_str = " → ".join(f"{t.get('phase', '?')}({t.get('strength', 0):.2f})" for t in trajectory)
+                    traj_str = " → ".join(
+                        f"{_as_dict(t).get('phase', '?')}({_fmt_num(_as_dict(t).get('strength')):.2f})"
+                        for t in trajectory
+                    )
                     lines.append(f"- {target}：{traj_str}")
 
     # 行内演变轨迹（annotated_relations 条目自带的 trajectory 文本）
@@ -358,29 +380,31 @@ def format_temporal(data: dict) -> str:
         lines.append("- **情感弧线**：数据不足或未检测")
 
     # 时序规则
-    rules = data.get("temporal_rules", [])
+    rules = _as_list(data.get("temporal_rules"))
     if rules:
         lines.append("\n**时序演变规则**：")
         for rule in rules[:8]:
-            rule_text = rule.get("rule", rule.get("description", ""))
-            confidence = rule.get("confidence", 0)
+            rule_data = _as_dict(rule)
+            rule_text = rule_data.get("rule", rule_data.get("description", ""))
+            confidence = _fmt_num(rule_data.get("confidence"))
             if rule_text:
                 lines.append(f"- {rule_text}（置信度 {confidence:.2f}）")
     else:
         # 没有规则时说明原因：时期切片不足，或切片多数行只是默认时期归属
-        skipped = data.get("rules_skipped") or {}
+        skipped = _as_dict(data.get("rules_skipped"))
         reason = "；".join(f"{k}: {v}" for k, v in skipped.items())
         lines.append("\n**时序演变规则**：无（" + (reason or "可对比的时期切片不足") + "）")
 
     # 切片指标：slices 是 {phase: {metrics, line_count}} 结构
-    slices = data.get("slices", {})
+    slices = _as_dict(data.get("slices"))
     if slices:
         lines.append("\n**各时期关键指标**：")
         for phase, sdata in slices.items():
-            m = sdata.get("metrics", {}) if isinstance(sdata, dict) else {}
-            ellipsis = m.get("ellipsis_pct", 0)
-            avg_len = m.get("avg_sentence_length", m.get("avg_length", 0))
-            line_count = sdata.get("line_count", 0) if isinstance(sdata, dict) else 0
+            entry = _as_dict(sdata)
+            m = _as_dict(entry.get("metrics"))
+            ellipsis = _fmt_num(m.get("ellipsis_pct"))
+            avg_len = _fmt_num(m.get("avg_sentence_length", m.get("avg_length")))
+            line_count = entry.get("line_count", 0)
             lines.append(f"- {phase}：{line_count} 条对话，省略号 {ellipsis}%，平均句长 {avg_len} 字")
 
     return "\n".join(lines)

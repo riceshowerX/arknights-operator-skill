@@ -67,6 +67,7 @@ try:
         infer_phase_ensemble,
         infer_phase_from_content,  # noqa: F401  (对外保留的推断 API)
         infer_phase_from_content_cluster,  # noqa: F401  (对外保留的推断 API)
+        infer_phase_from_faction,
     )
 
     HAS_PHASE_INFERRER = True
@@ -493,18 +494,34 @@ def _get_default_phase(operator_name: str, operator_data: dict[str, Any] | None 
 
     推断优先级：
     1. OPERATOR_DEFAULT_PHASE 缓存（快速路径，离线可用）
-    2. phase_inferrer 自动推断（PRTS 分类标签 + 阵营信息 + 内容聚类，带 lru_cache）
+    2. operator_data 的所属势力（本地映射，离线可用，不联网）
+    3. phase_inferrer 自动推断（PRTS 分类标签 + 内容聚类，带 lru_cache）
 
     Args:
         operator_name: 干员中文名
-        operator_data: 保留兼容（3.x 写作 ``dict = None``，与默认值不一致）；
-            当前实现不消费该参数——时期推断完全由 operator_name 驱动。
-            如需按 operator_data 覆盖时期，请显式设置 ``OPERATOR_DEFAULT_PHASE``。
+        operator_data: game_data_parser 输出；提供时先用阵营做本地推断，
+            避免离线环境下退化成 unknown（或为了查分类而发网络请求）
     """
     # 快速路径：已有缓存
     if operator_name in OPERATOR_DEFAULT_PHASE:
         cached_phase: str = OPERATOR_DEFAULT_PHASE[operator_name]
         return cached_phase
+
+    # 本地阵营推断：不依赖网络，优先级高于联网查分类标签
+    if operator_data and HAS_PHASE_INFERRER:
+        faction = str(operator_data.get("faction", "") or operator_data.get("所属势力", ""))
+        faction_result = infer_phase_from_faction(faction)
+        if faction_result:
+            inferred_phase = str(faction_result.phase)
+            OPERATOR_DEFAULT_PHASE[operator_name] = inferred_phase
+            logger.info(
+                "本地推断: %s → %s (来源: %s, 置信度: %s)",
+                operator_name,
+                inferred_phase,
+                faction_result.source,
+                faction_result.confidence,
+            )
+            return inferred_phase
 
     # 自动推断（带 lru_cache，上限 128 条）
     return _infer_phase_cached(operator_name)

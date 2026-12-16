@@ -6,6 +6,55 @@
 
 ---
 
+## [3.7.1] — 2026-12-16
+
+主题：**堵住会静默产出错误档案的两个口子**。3.7.0 把阶段推断的口径修对了，但复查发现
+「解析台词」和「复用输出目录」两处会悄悄把 A 的数据写成 B 的档案，且阶段置信度仍会被先验凑高。
+
+### Fixed
+- **语音台词被模板截断（P0，`game_data_parser.py`）**：`{{VoiceData/word|中文|{{DrName|前缀=Dr.}}，…}}`
+  这类嵌套模板，旧实现用非贪婪正则，会在内层 `}}` 处收尾，把整句变成 `{{DrName|前缀=Dr.`。
+  改为括号配对扫描 `_find_template_close` / `_split_template_args`，并按层级渲染模板：
+  `{{DrName}}` 还原为「博士」，其它模板取最后一个可见参数。`clean_wikitext` 同步支持嵌套与 `{{color|…}}`。
+- **`--resume` 跨角色错配（P0，`pipeline.py`）**：`_step_completed` 只看文件是否存在，
+  在已有 W 产物的目录里跑「特蕾西娅」会跳过 fetch/annotate，最终 `meta.name=特蕾西娅`
+  而 `context.character=W`，并返回成功。现在 annotate 前校验 `operator_data.slug`，
+  `_step_completed` 校验 `context.json` 的 slug，`step_write` 以 `context.character` 为准；错配直接失败（exit 1）。
+- **先验抬高置信度（P1，`phase_inferrer.py`）**：置信度用了含先验的加权票，
+  「关键词 2.0 + 干员默认 1.5 = 3.5」被判 `high`。改为只统计行内证据；2.5 档（强标记）
+  还需至少两个独立来源印证才记 `high`。
+- **强标记与关键词双计（P1）**：同一个词（如「巴别塔」）同时命中强标记 2.5 与内容关键词 2.0，
+  单条短句就能到 4.5。现在同词同 phase 只计一次。
+- **离线不消费 operator_data（P1，`context_annotator.py`）**：`_get_default_phase` 收了
+  `operator_data` 却不用，离线时阵营信息被忽略、且仍会联网查分类。新增
+  `infer_phase_from_faction`，本地阵营优先于联网，`--skip-fetch` 下不再发请求。
+- **离线网络开销（P1，`prts_client.py`）**：`fetch_page_categories` 原先无缓存、按 30s×5 次重试。
+  现在加进程内缓存（失败也缓存）、12s 超时，并支持 `ARKNIGHTS_OFFLINE=1` 短路；`--skip-fetch` 自动开启。
+- **`canon_checker` 统计不闭合（P1）**：`total_claims` 是原始声明数，按字段合并后与
+  `confirmed+conflicted+unverified` 不相等（实测 4 vs 2）。新增 `validated_claims` 明确口径；
+  未知来源的可信度从 `medium` 改为 `unknown`，不再让无出处断言看起来已验证。
+- **`data_injector` 畸形产物崩溃（P1）**：`relations: null`、`slices: 3`、`delta: null`
+  会抛 `TypeError` / `AttributeError`。新增 `_as_list` / `_as_dict` / `_fmt_num` 守卫，五个格式化函数对畸形输入只降级不崩。
+- **回滚遗留文件（P1，`version_manager.py`）**：回滚到旧版本时，新版本新增的 `knowledge.md`
+  等文件会残留在当前目录，形成混合档案。现在返回 `stale_files` 并在 `note` 中提示人工确认。
+- **话语行为规则覆盖不足（P2，`speech_act_rules.json`）**：新增疑问兜底、命令、威胁共 5 条规则，
+  并补 `directive` / `threat` 两个类型（含中文标签）。W 的 47 行中带标签行从 10 行增至 17 行。
+- **schema 与实现不符（P2）**：`context.schema.json` 把 `speech_acts` 声明为字符串数组
+  （实际是对象数组），且缺 `phase_source` / `phase_confidence`；`validate_context` 同步校验这两项。
+- **样例数据自相矛盾（P2）**：`operators/te-lei-xi-ya/context.json` 的 `stats.total_lines=38`
+  而实际只有 20 行，重算为 20；`tests/COVERAGE.md` 的 CI 门禁仍写 44，改为 58。
+
+### Changed
+- 版本 3.7.1；测试 **465 passed**（原 410），综合覆盖率 **65.42%**（行 68.56% / 分支 58.81%，原 63.22%）。
+- `rate_limited_urlopen` 标注 deprecated（仓库内已无调用方，保留兼容外部脚本）。
+
+### Known limitations
+- 阶段推断仍是词表启发式，不是剧情时间线；没有强标记的台词只能记 `low`（这是如实标注，不是缺陷）。
+- `semantic_matcher` 未接入主流水线。
+- `operators/` 下两个样例仍是 v3.6.x 产物，阶段字段与现行逻辑不一致（已在 README 注明）。
+
+---
+
 ## [3.7.0] — 2026-12-16
 
 主题：**不再把「猜出来的时期」当成「读出来的时期」**。上一版能跑通全链路，但阶段标签与它的置信度

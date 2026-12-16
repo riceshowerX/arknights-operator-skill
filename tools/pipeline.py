@@ -44,6 +44,7 @@
 
 import argparse
 import importlib
+import os
 import subprocess
 import sys
 import time
@@ -58,7 +59,7 @@ if str(_TOOLS_DIR) not in sys.path:
 import assets
 import cli
 from artifacts import ANALYZE_TOOLS, ARTIFACT, STEP_ARTIFACTS, TOOL_LABELS
-from shared_utils import setup_logging, validate_slug
+from shared_utils import load_json_safe, setup_logging, validate_slug
 
 logger = setup_logging("pipeline")
 
@@ -287,12 +288,47 @@ class PipelineConfig:
 _STEP_ARTIFACTS: dict[str, list[str]] = STEP_ARTIFACTS
 
 
-def _step_completed(output_dir: str, step_name: str) -> bool:
-    """检查步骤的中间产物是否已存在（用于 --resume）"""
+def _operator_identity(output_dir: str) -> tuple[str, str]:
+    """读取 operator_data.json 的 (name_zh, slug)；不可用时返回空串。
+
+    用于拦截「输出目录里躺着别的角色数据」这类错配：--resume 只看文件
+    是否存在，若不比对身份，会把 A 的语料当成 B 的档案继续跑完。
+    """
+    data = load_json_safe(Path(output_dir) / ARTIFACT.OPERATOR_DATA)
+    if not isinstance(data, dict):
+        return "", ""
+    return str(data.get("name_zh") or data.get("name") or ""), str(data.get("slug") or "")
+
+
+def _step_completed(output_dir: str, step_name: str, slug: str = "") -> bool:
+    """检查步骤的中间产物是否已存在（用于 --resume）
+
+    产物齐全还不够：annotate 的 context.json 必须与本次 slug 一致，
+    否则残留的他人档案会被当成「已完成」直接跳过。
+
+    Args:
+        output_dir: 输出目录
+        step_name: 步骤名
+        slug: 本次任务的 slug；给出时校验 context.json 的归属
+    """
     artifacts = _STEP_ARTIFACTS.get(step_name, [])
     if not artifacts:
         return False
-    return all((Path(output_dir) / f).exists() and (Path(output_dir) / f).stat().st_size > 0 for f in artifacts)
+    if not all((Path(output_dir) / f).exists() and (Path(output_dir) / f).stat().st_size > 0 for f in artifacts):
+        return False
+    if step_name == "annotate" and slug:
+        context = load_json_safe(Path(output_dir) / ARTIFACT.CONTEXT)
+        if isinstance(context, dict):
+            context_slug = str(context.get("slug") or "")
+            if context_slug and context_slug != slug:
+                logger.warning(
+                    "context.json 属于 %s（slug=%s），与本次 %s 不一致，--resume 不跳过 annotate",
+                    context.get("character", "?"),
+                    context_slug,
+                    slug,
+                )
+                return False
+    return True
 
 
 class PipelineRunner:
@@ -363,7 +399,7 @@ class PipelineRunner:
 
         step_order = ["fetch", "annotate", "analyze", "validate", "write"]
         for step_name in step_order:
-            if cfg.resume and _step_completed(cfg.output_dir, step_name):
+            if cfg.resume and _step_completed(cfg.output_dir, step_name, cfg.slug):
                 logger.info("跳过已完成的步骤: %s（--resume）", step_name)
                 continue
             if not self.run_step(step_name):
@@ -437,6 +473,26 @@ class PipelineRunner:
                 return False
             logger.warning(msg)
             return True
+
+        # 身份校验：目录里的原始数据必须是本次角色，否则整份档案会张冠李戴
+        data_name, data_slug = _operator_identity(cfg.output_dir)
+        if data_slug and data_slug != cfg.slug:
+            logger.error(
+                "角色数据错配：%s 中 slug=%s（%s），本次任务是 %s（%s）。"
+                "请换一个 --output-dir，或删除该目录下的旧产物后重跑。",
+                ARTIFACT.OPERATOR_DATA,
+                data_slug,
+                data_name or "未知",
+                cfg.name,
+                cfg.slug,
+            )
+            return False
+        if data_name and data_name != cfg.name:
+            logger.warning(
+                "角色名不一致：数据为 %s，任务为 %s（slug 一致，按数据继续）",
+                data_name,
+                cfg.name,
+            )
 
         args = [
             "--operator-json",
@@ -592,6 +648,15 @@ class PipelineRunner:
         此步骤仅确保目录结构和 meta.json 存在。
         """
         cfg = self.config
+        # 写入名以 context.json 的 character 为准：--name 只是任务标签，
+        # 真正被蒸馏的角色是 context 里那位，避免手误写成别人
+        name = cfg.name
+        context = load_json_safe(Path(cfg.output_dir) / ARTIFACT.CONTEXT)
+        if isinstance(context, dict):
+            context_name = str(context.get("character") or "")
+            if context_name and context_name != name:
+                logger.warning("写入名以 context.json 为准：%s（--name 传入 %s）", context_name, name)
+                name = context_name
         return run_tool(
             "skill_writer",
             [
@@ -600,7 +665,7 @@ class PipelineRunner:
                 "--slug",
                 cfg.slug,
                 "--name",
-                cfg.name,
+                name,
                 # 直接指定完整目录：输出目录末级名不必等于 slug
                 "--output-dir",
                 cfg.output_dir,
@@ -723,6 +788,12 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # --skip-fetch 表示「不联网」，后续任何会发请求的辅助查询（如 PRTS 分类）
+    # 都直接短路，避免离线环境下每步卡 30s×5 次重试
+    if args.skip_fetch:
+        os.environ["ARKNIGHTS_OFFLINE"] = "1"
+        logger.info("--skip-fetch：已开启离线模式（ARKNIGHTS_OFFLINE=1）")
 
     try:
         cfg = PipelineConfig(

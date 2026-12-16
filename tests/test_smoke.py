@@ -951,11 +951,12 @@ class TestSpeechActMergedTypes(unittest.TestCase):
         self.assertEqual(results[0]["type"], "comfort")
 
     def test_act_type_labels_count(self):
-        """测试行为类型标签数量"""
+        """测试行为类型标签数量（7 种基础类型 + directive/threat）"""
         from speech_act_analyzer import ACT_TYPE_LABELS
 
-        # 合并后应该有 7 种类型
-        self.assertEqual(len(ACT_TYPE_LABELS), 7)
+        self.assertEqual(len(ACT_TYPE_LABELS), 9)
+        # 每个类型都必须有中文标签，避免 data_injector 显示原始 id
+        self.assertTrue(all(ACT_TYPE_LABELS.values()))
 
 
 class TestDialogueFingerprintV2(unittest.TestCase):

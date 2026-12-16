@@ -744,17 +744,20 @@ SOURCE_RELIABILITY = {
     "official": "high",
     "community_research": "medium",
     "fan_work": "low",
-    "unknown": "medium",
 }
 
 
 def rate_source_reliability(source_label: str) -> str:
-    """根据来源标签评估可信度"""
+    """根据来源标签评估可信度
+
+    未知来源返回 ``unknown`` 而不是 ``medium``：没有出处不等于「中等可信」，
+    把未知判成 medium 会让无来源断言看起来已被验证过。
+    """
     label_lower = source_label.lower()
     for key, reliability in SOURCE_RELIABILITY.items():
         if key in label_lower:
             return reliability
-    return "medium"
+    return "unknown"
 
 
 # ──────────────────────────────────────────────
@@ -863,7 +866,11 @@ def main():
     report = {
         "summary": {
             "source_count": len(sources),
+            # total_claims 是「抽到的原始声明数」，同一字段多来源会合并成
+            # 一条 validated 记录，因此 total_claims ≠ confirmed+conflicted+unverified。
+            # 这里同时给出 validated_claims，避免读者把差额当成「漏判」。
             "total_claims": len(all_claims),
+            "validated_claims": len(validated),
             "confirmed": confirmed,
             "conflicted": conflicted,
             "unverified": unverified,

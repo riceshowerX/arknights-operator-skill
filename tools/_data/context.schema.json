@@ -5,7 +5,13 @@
   "description": "明日方舟角色蒸馏协议 — context.json 数据校验 Schema",
   "version": "1.0.0",
   "type": "object",
-  "required": ["character", "slug", "annotated_lines", "stats", "schema_version"],
+  "required": [
+    "character",
+    "slug",
+    "annotated_lines",
+    "stats",
+    "schema_version"
+  ],
   "properties": {
     "schema_version": {
       "type": "string",
@@ -34,11 +40,20 @@
       "description": "时间线事件列表",
       "items": {
         "type": "object",
-        "required": ["event", "phase"],
+        "required": [
+          "event",
+          "phase"
+        ],
         "properties": {
-          "event": { "type": "string" },
-          "phase": { "type": "string" },
-          "approximate": { "type": "boolean" }
+          "event": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "approximate": {
+            "type": "boolean"
+          }
         }
       }
     },
@@ -57,25 +72,41 @@
       }
     },
     "inference_report": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "description": "时期推断报告"
     },
     "stats": {
       "type": "object",
-      "required": ["total_lines", "source_distribution", "phase_distribution"],
+      "required": [
+        "total_lines",
+        "source_distribution",
+        "phase_distribution"
+      ],
       "properties": {
-        "total_lines": { "type": "integer", "minimum": 0 },
+        "total_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
         "source_distribution": {
           "type": "object",
-          "additionalProperties": { "type": "integer" }
+          "additionalProperties": {
+            "type": "integer"
+          }
         },
         "phase_distribution": {
           "type": "object",
-          "additionalProperties": { "type": "integer" }
+          "additionalProperties": {
+            "type": "integer"
+          }
         },
         "situation_distribution": {
           "type": "object",
-          "additionalProperties": { "type": "integer" }
+          "additionalProperties": {
+            "type": "integer"
+          }
         }
       }
     }
@@ -83,7 +114,12 @@
   "$defs": {
     "annotatedLine": {
       "type": "object",
-      "required": ["id", "text", "source", "context"],
+      "required": [
+        "id",
+        "text",
+        "source",
+        "context"
+      ],
       "properties": {
         "id": {
           "type": "string",
@@ -96,7 +132,11 @@
         },
         "source": {
           "type": "string",
-          "enum": ["voice", "story", "archive"],
+          "enum": [
+            "voice",
+            "story",
+            "archive"
+          ],
           "description": "来源类型"
         },
         "source_detail": {
@@ -108,24 +148,56 @@
         },
         "speech_acts": {
           "type": "array",
-          "description": "话语行为标签列表",
-          "items": { "type": "string" }
+          "description": "话语行为标签列表（speech_act_analyzer 输出）",
+          "items": {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "description": "行为类型 id"
+              },
+              "label": {
+                "type": "string",
+                "description": "中文标签"
+              },
+              "confidence": {
+                "type": "number",
+                "description": "置信度 0-1"
+              }
+            }
+          }
         },
         "emotion": {
           "type": "object",
           "description": "情感标注",
           "properties": {
-            "primary": { "type": "string" },
-            "secondary": { "type": "array", "items": { "type": "string" } },
-            "valence": { "type": "number" },
-            "arousal": { "type": "number" }
+            "primary": {
+              "type": "string"
+            },
+            "secondary": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "valence": {
+              "type": "number"
+            },
+            "arousal": {
+              "type": "number"
+            }
           }
         }
       }
     },
     "lineContext": {
       "type": "object",
-      "required": ["phase"],
+      "required": [
+        "phase"
+      ],
       "properties": {
         "phase": {
           "type": "string",
@@ -136,7 +208,10 @@
           "description": "场景描述"
         },
         "interlocutor": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "对话对象"
         },
         "preceding_event": {
@@ -146,6 +221,20 @@
         "situation_type": {
           "type": "string",
           "description": "场景类型"
+        },
+        "phase_source": {
+          "type": "string",
+          "description": "时期推断依据（多证据融合/先验归属/用户复核确认）"
+        },
+        "phase_confidence": {
+          "type": "string",
+          "enum": [
+            "high",
+            "medium",
+            "low",
+            "unknown"
+          ],
+          "description": "时期推断置信度（v3.7.0 起）"
         }
       }
     }

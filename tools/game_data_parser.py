@@ -213,6 +213,108 @@ def _extract_template_body(wikitext: str, template_name: str) -> str | None:
     return wikitext[body_start:pos] if depth <= 0 else None
 
 
+def _find_template_close(text: str, open_idx: int) -> int:
+    """返回与 ``open_idx`` 处 ``{{`` 配对的 ``}}`` 之后的位置；未闭合返回 -1。
+
+    用深度计数而非非贪婪正则：游戏文本里 ``{{DrName|前缀=Dr.}}`` 这类
+    模板会嵌在 ``{{VoiceData/word|中文|...}}`` 内部，非贪婪匹配会在内层
+    的 ``}}`` 处提前收尾，把整句台词截成模板片段。
+    """
+    depth = 0
+    i = open_idx
+    n = len(text)
+    while i < n:
+        if text.startswith("{{", i):
+            depth += 1
+            i += 2
+        elif text.startswith("}}", i):
+            depth -= 1
+            i += 2
+            if depth == 0:
+                return i
+        else:
+            i += 1
+    return -1
+
+
+def _split_template_args(body: str) -> list[str]:
+    """按顶层 ``|`` 切分模板参数，忽略嵌套模板内部的 ``|``。"""
+    args: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    i = 0
+    while i < len(body):
+        if body.startswith("{{", i):
+            depth += 1
+            cur.append("{{")
+            i += 2
+            continue
+        if body.startswith("}}", i):
+            depth -= 1
+            cur.append("}}")
+            i += 2
+            continue
+        ch = body[i]
+        if ch == "|" and depth == 0:
+            args.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    args.append("".join(cur))
+    return args
+
+
+_DRNAME_DEFAULT = "博士"
+
+
+def _template_to_text(name: str, args: list[str]) -> str:
+    """把单个模板转换成可读文本。
+
+    - ``{{DrName|前缀=Dr.|后缀=}}`` → 拼接前后缀（默认「博士」）
+    - 其它模板 → 取最后一个不含 ``=`` 的参数作为显示文本，否则丢弃
+    """
+    if name.strip() in ("DrName", "PlayerName"):
+        values: dict[str, str] = {}
+        for arg in args:
+            key, _, value = arg.partition("=")
+            if value:
+                values[key.strip()] = value.strip()
+        rendered = f"{values.get('前缀', '')}{values.get('后缀', '')}"
+        # 中文台词里出现纯拉丁称呼（如 "Dr."）是模板变量，统一还原为「博士」
+        if not rendered or re.fullmatch(r"[A-Za-z.\s]+", rendered):
+            return _DRNAME_DEFAULT
+        return rendered
+    for arg in reversed(args):
+        stripped = arg.strip()
+        if stripped and "=" not in stripped:
+            return stripped
+    return ""
+
+
+def _render_templates(text: str) -> str:
+    """逐个展开/移除模板调用（支持嵌套），保留可见文本。"""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text.startswith("{{", i):
+            end = _find_template_close(text, i)
+            if end == -1:
+                out.append(text[i:])
+                break
+            body = text[i + 2 : end - 2]
+            parts = _split_template_args(body)
+            rendered = _template_to_text(parts[0], parts[1:])
+            out.append(_render_templates(rendered) if "{{" in rendered else rendered)
+            i = end
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
 def clean_wikitext(raw: str) -> str:
     """移除 MediaWiki 标记，保留纯文本"""
     text = raw
@@ -223,9 +325,8 @@ def clean_wikitext(raw: str) -> str:
     # 移除 <ref>...</ref>
     text = re.sub(r"<ref[^>]*>.*?</ref>", "", text, flags=re.DOTALL)
 
-    # 移除模板调用 {{...}}（保留内部文本供后续提取）
-    # 简单版本：移除不含换行的模板
-    text = re.sub(r"\{\{[^{}]*\}\}", "", text)
+    # 展开/移除模板调用（支持嵌套；DrName 等变量还原为可读文本）
+    text = _render_templates(text)
 
     # 移除 Wiki 链接标记 [[...|显示文本]] → 显示文本
     text = re.sub(r"\[\[([^|\]]*\|)?([^\]]*)\]\]", r"\2", text)
@@ -244,11 +345,27 @@ def clean_wikitext(raw: str) -> str:
 
 
 def _clean_voice_line(raw: str) -> str:
-    """从语音台词中提取中文文本，移除 VoiceData 模板标记"""
-    # 提取中文部分：{{VoiceData/word|中文|内容}}
-    zh_match = re.search(r"\{\{VoiceData/word\|中文\|(.+?)\}\}", raw)
-    if zh_match:
-        return zh_match.group(1)
+    """从语音台词中提取中文文本，移除 VoiceData 模板标记
+
+    ``|台词1={{VoiceData/word|中文|{{DrName|前缀=Dr.}}，你好}}`` 这类嵌套
+    写法必须按括号配对取值；旧实现用非贪婪正则，会在内层 ``}}`` 处截断，
+    把整句变成 ``{{DrName|前缀=Dr.``。
+    """
+    raw = raw.strip()
+    start = raw.find("{{VoiceData/word")
+    if start != -1:
+        end = _find_template_close(raw, start)
+        if end != -1:
+            parts = _split_template_args(raw[start + 2 : end - 2])
+            zh_text: str | None = None
+            for i in range(1, len(parts) - 1):
+                if parts[i].strip() == "中文":
+                    zh_text = parts[i + 1]
+                    break
+            if zh_text is None and len(parts) >= 3:
+                zh_text = parts[2]
+            if zh_text and zh_text.strip():
+                return clean_wikitext(zh_text).strip()
     # fallback：直接清洗
     return clean_wikitext(raw)
 

@@ -1,6 +1,6 @@
 [project]
 name = "arknights-operator-skill"
-version = "3.7.0"
+version = "3.7.1"
 description = "把《明日方舟》角色蒸馏为结构化、可验证的 AI 人格档案 — 零运行期依赖的角色蒸馏工具链"
 readme = "README.md"
 license = "MIT"

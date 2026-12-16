@@ -205,6 +205,8 @@ ACT_TYPE_LABELS: dict[str, str] = {
     "comfort": "宽慰/安抚",
     "restrain": "克制/隐忍",
     "presence": "存在表达",
+    "directive": "命令/指令",
+    "threat": "威胁/挑衅",
 }
 
 # 旧类型到新类型的映射（向后兼容）
