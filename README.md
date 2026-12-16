@@ -156,7 +156,7 @@ cp -r operators/w /tmp/w-demo
 arknights-distill --name W --slug w --output-dir /tmp/w-demo --step full --skip-fetch
 ```
 
-产物写在 `/tmp/w-demo`：11 个脚本产物、`meta.json`、`SKILL.md` 和 `versions/`。要做真实还原，用 `--step fetch` 自己抓完整语料。
+产物写在 `/tmp/w-demo`：11 个脚本产物（含 `meta.json` 与 `SKILL.md`）加一个 `versions/` 归档。要做真实还原，用 `--step fetch` 自己抓完整语料。
 
 > `operators/` 下的两个档案是**历史演示产物**（v3.6.x 生成），`context.json` 的阶段字段仍是旧推断逻辑（W 为 `early`），也没有 `phase_confidence`。用 v3.7.0 重跑上面的命令即可得到带置信度的产物。这里没有替换它们，是因为样例里的 `knowledge.md` / `persona.md` 属人工环节，离线重跑无法重建。
 
@@ -350,7 +350,7 @@ flowchart LR
 | 静态检查 | ruff 0 违规，`format --check` 通过 | `ruff check tools/ tests/` |
 | 类型检查 | mypy 22 个文件 0 错误（CI 阻断项） | `python -m mypy tools/` |
 | 依赖 | 运行期**零第三方依赖** | `dependencies = []` |
-| CI | Linux + Windows × Python 3.10–3.13，附 wheel/sdist 打包 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| CI | Linux（3.10–3.13）+ Windows（3.12），附 wheel/sdist 打包 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | 行为等价 | 重构前后用 golden 文件逐字段比对 | [`tests/test_regression_v360.py`](tests/test_regression_v360.py) |
 
 模块覆盖率差异很大，不必假装均匀：

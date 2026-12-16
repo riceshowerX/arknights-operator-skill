@@ -296,7 +296,7 @@ Credibility here comes from reproducible numbers, not adjectives:
 | Lint | ruff, 0 violations | `python -m ruff check tools/ tests/` |
 | Typing | mypy, 0 errors (blocking CI job) | `python -m mypy tools/` |
 | Dependencies | **zero runtime third-party deps** | `dependencies = []` |
-| CI | Linux + Windows × Python 3.10–3.13 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| CI | Linux (3.10–3.13) + Windows (3.12) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | Behavior equivalence | Golden-file diffs before/after refactor | [`tests/test_regression_v360.py`](tests/test_regression_v360.py) |
 
 > v3.7.0 reworks phase inference: period markers are split into strong markers and generic vocabulary, `infer_phase_ensemble` is wired into the pipeline (operator default phase is only a prior and scores `low` confidence when it wins alone), slices with more than half low-confidence lines no longer produce period-contrast rules, `--interactive` now also covers story lines, `relationship_graph.json` gains a `summary` block, and `persona_validator` / `canon_checker` coverage moved from 27%/41% to 75%/68%. v3.6.3 tightens interlocutor inference on top of v3.6.2 (a passing mention of a name is no longer treated as the addressee) and aligns the dimension count in the docs. v3.6.2 fixes the quick-start output-directory contract, annotation without `knowledge.md`, `data_injector` dropping the relationships section by default, and the persona scoring rule that gave full marks to layers with no testable rules. See [CHANGELOG.md](CHANGELOG.md).
