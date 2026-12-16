@@ -2,54 +2,42 @@
 
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="Arknights Operator Skill — 把角色蒸馏成可运行、可验证、可回滚的人格档案" width="100%">
+<img src="docs/assets/icon.png" width="116" alt="Arknights Operator Skill">
 
 # Arknights Operator Skill
 
 **把 PRTS 上的公开语料，蒸馏成可运行、可验证、可回滚的角色档案**
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/tests-410%20passed-brightgreen.svg)](tests/)
-[![Coverage](https://img.shields.io/badge/coverage-63%25-yellow.svg)](tests/COVERAGE.md)
-[![Ruff](https://img.shields.io/badge/ruff-0%20errors-brightgreen.svg)](https://docs.astral.sh/ruff/)
-[![CI](https://img.shields.io/badge/CI-Linux%20%2B%20Windows-brightgreen.svg)](.github/workflows/ci.yml)
-[![AgentSkills](https://img.shields.io/badge/compatible-AgentSkills-green.svg)](SKILL.md)
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-101216.svg" alt="License"></a> <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-2F5D8A.svg" alt="Python"></a> <a href="tests/"><img src="https://img.shields.io/badge/tests-410%20passed-2F8A5B.svg" alt="Tests"></a> <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-63%25-E4572E.svg" alt="Coverage"></a> <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Linux%20%2B%20Windows-4A5058.svg" alt="CI"></a> <a href="SKILL.md"><img src="https://img.shields.io/badge/compatible-AgentSkills-6B7280.svg" alt="AgentSkills"></a>
 
-PRTS Wiki → 语境化 → 8 维语言指纹 + 关系图 + 时序切片 → **Knowledge + Persona** 双轨 Skill
+<sub>MIT · Python 3.10+ · 脚本零第三方依赖 · 生成环节需要 AI Agent</sub>
 
 </div>
 
 > 「……我在。」
 
-<details>
-<summary>目录</summary>
+---
 
-- [这个项目做什么](#这个项目做什么)
-- [30 秒看效果](#30-秒看效果)
-- [快速开始](#快速开始)
-- [它是怎么工作的](#它是怎么工作的)
-- [双轨架构](#双轨架构)
-- [工具链](#工具链)
-- [产物与字段](#产物与字段)
-- [工程质量](#工程质量)
-- [还原度与局限](#还原度与局限)
-- [常见问题](#常见问题)
-- [项目结构](#项目结构)
-- [文档](#文档)
-- [路线图](#路线图)
-- [贡献](#贡献)
-- [免责声明](#免责声明)
+## 快速导航
 
-</details>
+| 我想…… | 去看 |
+|---|---|
+| 搞清这东西到底产出什么 | [这个项目做什么](#这个项目做什么) · [30 秒看效果](#30-秒看效果) |
+| 马上跑一次 | [30 秒离线试跑](#2-30-秒离线试跑不联网不抓取) |
+| 蒸馏自己的角色 | [蒸馏一个新角色](#3-蒸馏一个新角色) |
+| 知道数据可不可信 | [产物与字段](#产物与字段) · [工程质量](#工程质量) |
+| 判断还原度够不够 | [还原度与局限](#还原度与局限) |
+| 改代码 / 提 PR | [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ---
 
 ## 这个项目做什么
 
-输入是公开的 PRTS Wiki 页面（语音、档案、剧情、活动元数据），输出是一份**结构化的角色档案**：她说过什么、怎么说话、在意谁、哪个时期的语气变了，以及每条结论的来源与置信度。
+<sub>输入公开语料，输出一份带来源与置信度的角色档案。</sub>
 
-做的事情只有三件：
+输入是 PRTS Wiki 的公开页面（语音、档案、剧情、活动元数据），输出是一份**结构化的角色档案**：她说过什么、怎么说话、在意谁、哪个时期的语气变了，以及每条结论**是怎么来的、有多可信**。
+
+整个流程只做三件事：
 
 | 阶段 | 做什么 | 谁来做 |
 |---|---|---|
@@ -57,7 +45,13 @@ PRTS Wiki → 语境化 → 8 维语言指纹 + 关系图 + 时序切片 → **K
 | 成文 | 把量化证据写成 `knowledge.md` / `persona.md` | 你正在用的 AI Agent，按 `tools/_prompts/` 的模板 |
 | 校验 | 用真实台词反测人格、按来源优先级裁决设定冲突 | `persona_validator` / `canon_checker` |
 
-**不做什么**：不提供聊天前端；不调用任何大模型 API；不替角色续写新剧情；不承诺 100% 官方口径（见[还原度与局限](#还原度与局限)）。
+> [!IMPORTANT]
+> **「不需要 API」这句话只对一半。**
+> 工具链本身不调用任何 LLM，也不需要 API Key——它只发 HTTP 请求抓 PRTS 页面，所以不产生 token 费用。
+> 但 `knowledge.md` 与 `persona.md` 这两层**必须由 AI Agent 生成**，那一步需要模型：用 Claude Code、Cursor 之类的客户端，或你自己的 API Key 都可以。
+> README 里说的「零依赖」指 **Python 运行时依赖为零**，不是「不需要模型」。
+
+**不做什么**：不提供聊天前端；不替角色续写新剧情；不承诺 100% 官方口径（见[还原度与局限](#还原度与局限)）。
 
 和常见做法的差别：
 
@@ -72,6 +66,8 @@ PRTS Wiki → 语境化 → 8 维语言指纹 + 关系图 + 时序切片 → **K
 
 ## 30 秒看效果
 
+<sub>先看产物，再决定要不要装。</sub>
+
 人格层的开头长这样（[`operators/te-lei-xi-ya/persona.md`](operators/te-lei-xi-ya/persona.md)）：
 
 ```markdown
@@ -82,7 +78,7 @@ PRTS Wiki → 语境化 → 8 维语言指纹 + 关系图 + 时序切片 → **K
 - 从不用命令的口吻，而是用邀请和请求——「你愿意和我一起吗？」「请让我来承担。」
 ```
 
-一个档案目录（13 个文件 + 版本归档）：
+一个档案目录，13 个文件加版本归档：
 
 ```text
 operators/<slug>/
@@ -102,7 +98,7 @@ operators/<slug>/
 └── versions/                # 历史版本归档，支持回滚
 ```
 
-`context.json` 不只存结论，也存结论的置信度。下面是 W 在 v3.7.0 下的真实统计（38 条语音都没有时期证据，于是**不编时期**）：
+`context.json` 不只存结论，也存结论的置信度。W 在 v3.7.0 下的真实统计（38 条语音都没有时期证据，于是**不编时期**）：
 
 ```json
 {
@@ -114,7 +110,7 @@ operators/<slug>/
 }
 ```
 
-同一份数据在 `temporal_slices.json` 里不会生成「早期 ↔ 复活」的对比规则，而是写清原因：
+同一份数据不会生成「早期 ↔ 复活」的对比规则，而是写清为什么没有：
 
 ```json
 {
@@ -129,17 +125,19 @@ operators/<slug>/
 
 ## 快速开始
 
+<sub>安装 → 离线跑通 → 蒸馏新角色 → 接进 Agent。</sub>
+
 ### 1. 安装
 
 ```bash
 git clone https://github.com/riceshowerX/arknights-operator-skill
 cd arknights-operator-skill
 
-pip install -e .            # 只装工具本体（运行期零第三方依赖）
+pip install -e .            # 工具本体（运行期零第三方依赖）
 pip install -e ".[dev]"     # 加 pytest / ruff / mypy，用于跑测试
 ```
 
-也可以直接从 Release 装 wheel，不用克隆：
+不克隆也可以直接装 wheel：
 
 ```bash
 pip install https://github.com/riceshowerX/arknights-operator-skill/releases/download/v3.7.0/arknights_operator_skill-3.7.0-py3-none-any.whl
@@ -149,7 +147,7 @@ pip install https://github.com/riceshowerX/arknights-operator-skill/releases/dow
 
 ### 2. 30 秒离线试跑（不联网、不抓取）
 
-仓库自带一个精简样例（`operators/w`，54 行台词摘录），可以直接跑通全流程：
+仓库自带一个精简样例（`operators/w`，54 行台词摘录）：
 
 ```bash
 cp -r operators/w /tmp/w-demo
@@ -158,16 +156,18 @@ arknights-distill --name W --slug w --output-dir /tmp/w-demo --step full --skip-
 
 产物写在 `/tmp/w-demo`：11 个脚本产物（含 `meta.json` 与 `SKILL.md`）加一个 `versions/` 归档。要做真实还原，用 `--step fetch` 自己抓完整语料。
 
-> `operators/` 下的两个档案是**历史演示产物**（v3.6.x 生成），`context.json` 的阶段字段仍是旧推断逻辑（W 为 `early`），也没有 `phase_confidence`。用 v3.7.0 重跑上面的命令即可得到带置信度的产物。这里没有替换它们，是因为样例里的 `knowledge.md` / `persona.md` 属人工环节，离线重跑无法重建。
+> [!NOTE]
+> `operators/` 下的两个档案是 **v3.6.x 生成的历史演示产物**，`context.json` 的阶段字段仍是旧逻辑（W 为 `early`），也没有 `phase_confidence`。用 v3.7.0 重跑上面的命令即可得到带置信度的产物。
+> 这里没有替换它们，是因为样例里的 `knowledge.md` / `persona.md` 属人工环节，离线重跑无法重建。
 
 ### 3. 蒸馏一个新角色
 
 ```bash
-# 量化链路：抓取 → 标注 → 分析（不依赖 knowledge.md）
+# 量化链路：抓取 → 标注 → 分析（这一步不需要模型）
 arknights-distill --name 特蕾西娅
 
 # 拿到 context.json / fingerprint.json 等证据后，用 AI Agent 按 tools/_prompts/ 的模板
-# 生成 knowledge.md 与 persona.md；data_injector 可以把量化结论整理成注入片段
+# 生成 knowledge.md 与 persona.md（这一步需要模型）；data_injector 可把量化结论整理成注入片段
 # 然后校验并写入（--strict 下无源文件可验证会直接失败）
 arknights-distill --name 特蕾西娅 --step validate
 arknights-distill --name 特蕾西娅 --step write
@@ -186,6 +186,7 @@ arknights-distill --name 特蕾西娅 --discover BB     # 自动发现该前缀�
 arknights-distill --name 特蕾西娅 --chapter 'DM-1 埋藏' --chapter 'DM-2 遗愿'
 ```
 
+> [!TIP]
 > `--step full` 在缺少 `knowledge.md` / `persona.md` 时只写目录骨架并跳过对应校验，不会凭空生成知识层与人格层。
 
 ### 4. 作为 Agent Skill 使用
@@ -220,6 +221,8 @@ python -m pytest --cov=tools --cov-branch     # 覆盖率 63.22%
 
 ## 它是怎么工作的
 
+<sub>脚本产出证据，Agent 产出文本，证据反测文本。</sub>
+
 ```mermaid
 flowchart LR
     A[PRTS Wiki] -->|game_data_parser| B[operator_data.json]
@@ -249,6 +252,8 @@ flowchart LR
 ---
 
 ## 双轨架构
+
+<sub>「她知道什么」和「她如何存在」分开建，才谈得上验证。</sub>
 
 ### Knowledge：她**知道**什么
 
@@ -280,15 +285,17 @@ flowchart LR
 
 ## 工具链
 
+<sub>一排工具，每个只做一件事。</sub>
+
 | 工具 | 职责 | 关键产物 |
 |---|---|---|
 | `game_data_parser` | 从 PRTS Wiki 提取角色基础资料 | `operator_data.json` |
 | `story_extractor` | 提取结构化剧情对话，按章节推断时期 | `story_data.json` |
-| `context_annotator` | 统一标注语境：时期、场景、对话对象，并写出置信度 | `context.json` |
+| `context_annotator` | 标注时期、场景、对话对象，并写出置信度 | `context.json` |
 | `speech_act_analyzer` | 从「说了什么词」升级到「用这句话做什么事」 | `speech_act_profile.json` |
-| `dialogue_fingerprint` | 8 维语言指纹：句长 / 停顿 / 自称 / 情绪词 / 修辞 / 称呼 / 意象 / 口头禅 | `fingerprint.json` |
-| `relationship_graph` | 从文本抽取关系网络、强度与跨时期轨迹 | `relationship_graph.json` |
-| `temporal_slicer` | 按时期切片检测语言演变，不合格的切片拒绝出规则 | `temporal_slices.json` |
+| `dialogue_fingerprint` | 8 维指纹：句长 / 停顿 / 自称 / 情绪词 / 修辞 / 称呼 / 意象 / 口头禅 | `fingerprint.json` |
+| `relationship_graph` | 抽取关系网络、强度与跨时期轨迹 | `relationship_graph.json` |
+| `temporal_slicer` | 按时期切片检测演变，不合格的切片拒绝出规则 | `temporal_slices.json` |
 | `canon_checker` | 多来源设定交叉验证 | `validation.json` |
 | `persona_validator` | 用真实台词反测人格一致性 | `persona_validation.json` |
 | `data_injector` | 把量化结果格式化为 Prompt 可用的上下文 | 注入片段 |
@@ -300,6 +307,8 @@ flowchart LR
 ---
 
 ## 产物与字段
+
+<sub>每个结论都能追到「谁写的、怎么判的、有多信」。</sub>
 
 脚本产物由 `tools/artifacts.py` 统一命名，避免上下游各写一套文件名。
 
@@ -334,13 +343,14 @@ flowchart LR
 
 只有正则、**强时期标记**（特蕾西娅、伦蒂尼姆、塔露拉……）或章节代码命中，才算证据；只靠干员默认时期或整份语料聚类得出的，一律记 `low`。下游据此打折：`temporal_slicer` 对低置信占比超过 50% 的切片跳过时期对比，`data_injector` 不会把它当既成事实注入。
 
-`--interactive` 是唯一的人工兜底，逐条复核置信度为 `low` / `unknown` 的行（语音与剧情都包含，支持输入中文时期名）。适合少量关键角色，不适合批量。
+> [!TIP]
+> `--interactive` 是唯一的人工兜底：逐条复核置信度为 `low` / `unknown` 的行（语音与剧情都包含，支持输入中文时期名）。适合少量关键角色，不适合批量。
 
 ---
 
 ## 工程质量
 
-可信度不靠形容词，靠可复跑的数字：
+<sub>数字都能自己跑出来，不用信我。</sub>
 
 | 项目 | 现状 | 怎么验证 |
 |---|---|---|
@@ -371,7 +381,7 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 
 ## 还原度与局限
 
-自评整体 **70–80%**，分维度差异很大：
+<sub>自评 70–80%，短板写在这里而不是藏起来。</sub>
 
 | 维度 | 还原度 | 说明 |
 |---|---|---|
@@ -381,7 +391,7 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 | 情感深度 | ~50–60% | 词典 + 上下文分类，抓不住矛盾情感 |
 | 决策逻辑 | ~40–50% | 只能给倾向，给不出因果 |
 
-具体短板，按影响排序：
+按影响排序的具体短板：
 
 1. **阶段推断是启发式，不是时间线对齐。** 词表 + 章节代码 + 干员分类，没有强标记的行只能是 `low`。W 的 38 条语音全部落在这一档——这是如实标注，不是修好了。
 2. **语音文本多于剧情文本，带来场景偏差。** 语音是独白式、短句、对玩家说话；剧情里她才真正与人交锋。语料比例失衡时，人格会偏向「语音里的她」。
@@ -394,8 +404,8 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 
 ## 常见问题
 
-**需要 API Key 或调用大模型吗？**
-不需要。脚本只做数据获取与量化分析，不调用任何 LLM。`knowledge.md` / `persona.md` 由你正在使用的 AI Agent 生成。
+**需要 API Key 吗？**
+分两件事。跑工具链（抓取 / 标注 / 分析 / 校验）不需要：它不调用 LLM，也不产生 token 费用。生成 `knowledge.md` / `persona.md` 需要 AI Agent——那一步需要模型访问权限，用现成客户端或自己的 API Key 都行。「零依赖」指 Python 运行时依赖为零，不是「不需要模型」。
 
 **会修改游戏文件或访问账号吗？**
 不会。只读取公开的 PRTS Wiki 页面，不涉及登录，不写入游戏目录。
@@ -508,6 +518,6 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 
 <div align="center">
 
-*每一个灵魂都值得被铭记——即使泰拉大陆的伤痕终将愈合，那些曾为我们而战的名字，不应随风消逝。*
+<sub>每一个灵魂都值得被铭记——即使泰拉大陆的伤痕终将愈合，那些曾为我们而战的名字，不应随风消逝。</sub>
 
 </div>
