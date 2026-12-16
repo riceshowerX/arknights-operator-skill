@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](pyproject.toml)
 [![Tests](https://img.shields.io/badge/tests-410%20passed-brightgreen.svg)](tests/)
-[![Coverage](https://img.shields.io/badge/coverage-55%25-yellow.svg)](tests/COVERAGE.md)
+[![Coverage](https://img.shields.io/badge/coverage-63%25-yellow.svg)](tests/COVERAGE.md)
 [![Ruff](https://img.shields.io/badge/ruff-0%20errors-brightgreen.svg)](https://docs.astral.sh/ruff/)
 [![CI](https://img.shields.io/badge/CI-Linux%20%2B%20Windows-brightgreen.svg)](.github/workflows/ci.yml)
 [![AgentSkills](https://img.shields.io/badge/compatible-AgentSkills-green.svg)](SKILL.md)
@@ -346,6 +346,7 @@ discount them: a period slice with more than half low-confidence lines is exclud
 
 **Why does `temporal_slices.json` contain no rules?**
 `rules_skipped` records the reason: fewer than two decidable period slices, or a slice whose low-confidence share exceeds 50%.
+
 **Why is `relationship_graph.json` sometimes empty?**
 Since v3.6.1 the graph is built from three evidence layers: keyword classification, speaker-scoped first-person patterns, and per-line interlocutor/mention evidence (see `docs/ARTIFACTS.md`). A graph can still come out empty when the corpus is very small or the names in text are absent from `operator_db.json` — extend the db with `--operator-db`. This is a data-coverage limit, not a runtime failure.
 
@@ -412,7 +413,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). 
 
 - This is an **unofficial fan project**, not affiliated with, endorsed by, or authorized by Hypergryph.
 - All Arknights characters, text, and settings are the property of Hypergryph. This repository only stores structured data compiled from public wikis, for study and research.
-- Samples in this repo are **abridged excerpts for format demonstration** (20 dialogue lines each), not the full corpus; fetch the data yourself for a complete distillation. If a rights holder objects to anything here, open an issue and we will remove it promptly.
+- Samples in this repo are **abridged excerpts for format demonstration** (54 lines for `operators/w`, 20 for `operators/te-lei-xi-ya`), not the full corpus; fetch the data yourself for a complete distillation. If a rights holder objects to anything here, open an issue and we will remove it promptly.
 - **Non-commercial use only.** Do not use it to impersonate official sources, mislead others, or for any unlawful purpose.
 - Generated archives may deviate from official canon; official material always takes precedence.
 - Code is MIT licensed; game text and settings remain with their rights holders.
