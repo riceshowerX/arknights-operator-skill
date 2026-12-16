@@ -70,7 +70,7 @@ v3.6.0 之前的三个 P0 缺陷全部源于**契约漂移**——同一个文�
 
 | 目录 | 内容 | 解析入口 | 环境变量覆盖 |
 |---|---|---|---|
-| `tools/_data/` | 6 个 JSON：`operator_db` / `emotion_lexicon` / `speech_act_rules` / `misconceptions` / `context.schema` / `pinyin_map` | `assets.data_dir()`（四级回退） | `ARKNIGHTS_DATA_DIR` |
+| `tools/_data/` | 7 个 JSON：`operator_db` / `emotion_lexicon` / `speech_act_rules` / `speech_act_prototypes` / `misconceptions` / `context.schema` / `pinyin_map` | `assets.data_dir()`（四级回退） | `ARKNIGHTS_DATA_DIR` |
 | `tools/_prompts/` | 7 个模板 md（v3.6.1 起随 wheel 分发） | `assets.prompts_dir()`（三级回退，兼容旧仓库根 `prompts/`） | `ARKNIGHTS_PROMPTS_DIR` |
 
 CI 与 Release 工作流对两者都有**数量断言**（6 JSON + 7 md），发出一个「装完就崩」

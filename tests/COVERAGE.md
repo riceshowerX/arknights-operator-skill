@@ -30,7 +30,7 @@ python -m pytest tests/ --cov=tools --cov-branch --cov-report=html
 
 | 指标 | 实测 | 说明 |
 |---|---|---|
-| 用例数 | **564 passed / 2 subtests** | v3.7.1 为 465 |
+| 用例数 | **574 passed / 2 subtests** | v3.7.1 为 465 |
 | 行覆盖（Stmts） | **70.19%**（4376 / 5971） | 语句覆盖 |
 | 分支覆盖（Branch） | **63.64%**（1801 / 2830） | 需 `branch = true` 才统计 |
 | **综合（Cover）** | **70.19%** | `(4376 + 1801) / (5971 + 2830)`，CI 门禁口径 |

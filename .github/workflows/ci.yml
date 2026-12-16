@@ -77,11 +77,11 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Run ruff
-        run: ruff check tools/ tests/
+        run: ruff check tools/ tests/ .github/scripts
 
       # v3.7.0 起格式也纳入门禁：此前 26 个文件「未格式化」却无人发现
       - name: Check formatting
-        run: ruff format --check tools/ tests/
+        run: ruff format --check tools/ tests/ .github/scripts
 
       # v3.6.1 起 mypy 清零（125 → 0），类型检查转为阻断项
       - name: Run mypy
@@ -108,38 +108,10 @@ jobs:
         run: twine check dist/*
 
       - name: Assert wheel ships tools/_data/*.json and tools/_prompts/*.md
-        run: |
-          python - <<'PY'
-          import glob
-          import zipfile
-
-          wheel = glob.glob("dist/*.whl")[0]
-          names = zipfile.ZipFile(wheel).namelist()
-          data = [n for n in names if n.startswith("tools/_data/")]
-          prompts = [n for n in names if n.startswith("tools/_prompts/")]
-          print("wheel:", wheel)
-          print("tools/_data entries:", len(data), "| tools/_prompts entries:", len(prompts))
-          for name in data:
-              print("  -", name)
-          assert len(data) == 6, f"期望 6 个 tools/_data/*.json，实际 {len(names)}"
-          assert len(prompts) == 7, f"期望 7 个 tools/_prompts/*.md，实际 {len(prompts)}"
-          PY
-
-      - name: Assert sdist ships tools/_prompts/ and tools/_data/
-        run: |
-          python - <<'PY'
-          import glob
-          import tarfile
-
-          sdist = glob.glob("dist/*.tar.gz")[0]
-          names = tarfile.open(sdist).getnames()
-          prompts = [n for n in names if "/tools/_prompts/" in n and n.endswith(".md")]
-          data = [n for n in names if "/tools/_data/" in n and n.endswith(".json")]
-          print("sdist:", sdist)
-          print("prompts:", len(prompts), "| tools/_data:", len(data))
-          assert prompts, "sdist 缺少 tools/_prompts/*.md"
-          assert len(data) == 6, f"期望 6 个 tools/_data/*.json，实际 {len(data)}"
-          PY
+        # 校验逻辑收敛到 .github/scripts/check_packaged_assets.py（单一真源）：
+        # 逐项点名必需资产，缺哪个报哪个；清单外的新资产只提示不失败。
+        # 旧写法 `len(data) == 6` 在 v3.8.0 新增 prototypes 后就假红过。
+        run: python .github/scripts/check_packaged_assets.py dist
 
       - name: Install wheel into temp dir and assert runtime assets work
         run: |

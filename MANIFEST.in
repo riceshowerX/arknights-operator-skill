@@ -11,7 +11,8 @@ include requirements.txt
 include requirements-optional.txt
 
 # 领域资产（operator_db / emotion_lexicon / speech_act_rules /
-# misconceptions / context.schema / pinyin_map）
+# speech_act_prototypes / misconceptions / context.schema / pinyin_map）
+# 清单真源：.github/scripts/check_packaged_assets.py，tests/test_packaging.py 校验其不漂移
 recursive-include tools/_data *.json
 
 # Prompt 模板（v3.6.1 起位于包内 tools/_prompts/，随 sdist 与 wheel 分发）

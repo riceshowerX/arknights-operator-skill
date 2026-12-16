@@ -49,18 +49,8 @@ jobs:
         run: python -m twine check dist/*
 
       - name: Assert packaged assets
-        run: |
-          python - <<'PY'
-          import glob, sys, zipfile
-          wheel = glob.glob("dist/*.whl")[0]
-          names = zipfile.ZipFile(wheel).namelist()
-          data = [n for n in names if "_data/" in n and n.endswith(".json")]
-          prompts = [n for n in names if "_prompts/" in n and n.endswith(".md")]
-          print(f"{wheel}: {len(names)} entries, {len(data)} data assets, {len(prompts)} prompts")
-          # 领域资产缺失 = 安装态必崩，直接失败
-          sys.exit(0 if len(data) == 6 and len(prompts) == 7
-                   else f"打包不完整：_data={len(data)}/6, _prompts={len(prompts)}/7")
-          PY
+        # 领域资产缺失 = 安装态必崩，直接失败。清单与 CI 共用同一个脚本。
+        run: python .github/scripts/check_packaged_assets.py dist
 
       - uses: actions/upload-artifact@v4
         with:

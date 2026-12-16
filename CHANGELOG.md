@@ -6,6 +6,45 @@
 
 ---
 
+## [3.8.1] — 2026-12-16
+
+主题：**修掉 3.8.0 发布后让两条 CI 同时红掉的打包断言**。
+发出去十几分钟，`CI / Package` 与 `Release / Build sdist + wheel` 同时在
+「Assert packaged assets」这一步失败。原因不是包缺东西——wheel 和 sdist 里 7 个
+`_data/*.json`、7 个 `_prompts/*.md` 一个不少——而是两处 workflow 都写着
+`len(data) == 6`，而 3.8.0 新增了 `speech_act_prototypes.json`。
+
+计数式断言的毛病是**把「新增资产」和「资产丢失」判成同一种失败**，且报错只给总数
+（`_data=7/6`）不给文件名，排查得回去数文件。
+
+### Fixed
+- **打包资产校验改为「逐项点名」**：新增 `.github/scripts/check_packaged_assets.py`，
+  `REQUIRED_DATA` 7 项、`REQUIRED_PROMPTS` 7 项逐个校验，缺哪个报哪个；
+  清单外多出的文件只打印提示、不影响结论。`ci.yml` 的 wheel/sdist 两步与
+  `release.yml` 的 `Assert packaged assets` 全部改为调用该脚本，清单只维护一份。
+- **sdist 断言不再依赖总数**：原 `assert len(data) == 6` 换成「必需项齐全」，
+  sdist 走 `MANIFEST.in` 的 `recursive-include`，将来加资产不会假红。
+
+### Added
+- **`tests/test_packaging.py`**（10 个用例）：断言打包清单与 `tools/_data`、
+  `tools/_prompts` 的实际内容**完全相等**（清单漂移会在本地 `pytest` 先红，
+  不必等 CI 跑完）；断言每个 `_data/*.json` 都被某个 `tools/*.py` 引用
+  （防「打进包但没人读」的孤儿资产）；断言 `pyproject` 的 `package-data`
+  与 `MANIFEST.in` 仍覆盖两个目录；并用临时 wheel 验证校验脚本对
+  「缺项」报错、对「多出项」放行、对 dist 为空返回 1。
+- `ruff` 检查范围纳入 `.github/scripts`（`ci.yml` 的 lint 与 format 两步）。
+
+### Changed
+- 测试数 564 → **574**；`docs/ARTIFACTS.md` 的 `tools/_data/` 清单补
+  `speech_act_prototypes`（6 → 7 个 JSON）；`MANIFEST.in` 注释同步并指向清单真源。
+
+### Notes
+- **3.8.0 的包本身是好的**，坏的只是校验脚本；`v3.8.0` 的 tag 与 release 不动，
+  3.8.1 只修 CI 与测试，无运行时行为变化。
+- 这类「新增资产 → CI 假红」的根因是阈值写在两个地方，所以这次不满足于把 6 改成 7。
+
+---
+
 ## [3.8.0] — 2026-12-16
 
 主题：**把「角色主时期」从猜词改成档案时间线，并为每个时期结论标注粒度**。

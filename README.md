@@ -8,7 +8,7 @@
 
 **把 PRTS 上的公开语料，蒸馏成可运行、可验证、可回滚的角色档案**
 
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-101216.svg" alt="License"></a> <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-2F5D8A.svg" alt="Python"></a> <a href="tests/"><img src="https://img.shields.io/badge/tests-564%20passed-2F8A5B.svg" alt="Tests"></a> <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-70%25-E4572E.svg" alt="Coverage"></a> <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Linux%20%2B%20Windows-4A5058.svg" alt="CI"></a> <a href="SKILL.md"><img src="https://img.shields.io/badge/compatible-AgentSkills-6B7280.svg" alt="AgentSkills"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-101216.svg" alt="License"></a> <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-2F5D8A.svg" alt="Python"></a> <a href="tests/"><img src="https://img.shields.io/badge/tests-574%20passed-2F8A5B.svg" alt="Tests"></a> <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-70%25-E4572E.svg" alt="Coverage"></a> <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Linux%20%2B%20Windows-4A5058.svg" alt="CI"></a> <a href="SKILL.md"><img src="https://img.shields.io/badge/compatible-AgentSkills-6B7280.svg" alt="AgentSkills"></a>
 
 <sub>MIT · Python 3.10+ · 脚本零第三方依赖 · 生成环节需要 AI Agent</sub>
 
@@ -153,7 +153,7 @@ pip install -e ".[dev]"     # 加 pytest / ruff / mypy，用于跑测试
 不克隆也可以直接装打包好的 wheel（版本号与 [Releases](https://github.com/riceshowerX/arknights-operator-skill/releases) 页一致）：
 
 ```bash
-V=3.8.0
+V=3.8.1
 pip install "https://github.com/riceshowerX/arknights-operator-skill/releases/download/v$V/arknights_operator_skill-$V-py3-none-any.whl"
 ```
 
@@ -227,7 +227,7 @@ git clone https://github.com/riceshowerX/arknights-operator-skill ~/.openclaw/sk
 ### 5. 跑测试
 
 ```bash
-python -m pytest tests/ -q                    # 564 passed
+python -m pytest tests/ -q                    # 574 passed
 python -m ruff check tools/ tests/            # All checks passed
 python -m pytest --cov=tools --cov-branch     # 行 70.19% / 分支 63.64%
 ```
@@ -369,7 +369,7 @@ flowchart LR
 
 | 项目 | 现状 | 怎么验证 |
 |---|---|---|
-| 测试 | **564 个用例全通过** | `python -m pytest tests/ -q` |
+| 测试 | **574 个用例全通过** | `python -m pytest tests/ -q` |
 | 覆盖率 | 行 **70.19%** / 分支 **63.64%** | `pytest --cov=tools --cov-branch` |
 | 覆盖率门禁 | CI `--cov-fail-under=58` | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | 静态检查 | ruff 0 违规，`format --check` 通过 | `ruff check tools/ tests/` |
@@ -468,7 +468,7 @@ v3.7.0 的变化集中在阶段推断：时期标记拆成「强标记 / 通用�
 │   └── _data/              # 领域资产（词典、规则、schema）
 ├── tools/_prompts/         # 给 AI Agent 的生成模板（随 wheel 分发）
 ├── operators/              # 已蒸馏的角色档案（含两个演示样例）
-├── tests/                  # 564 个用例 + 覆盖率基线
+├── tests/                  # 574 个用例 + 覆盖率基线
 ├── docs/                   # 设计与产物文档
 ├── SKILL.md                # Agent 使用协议
 ├── AGENTS.md               # 工程约定（给贡献者与 Agent）
