@@ -325,6 +325,29 @@ CANON_FIELDS = {
 }
 
 
+# 误解误报抑制用的否定词表（单一来源）。
+# 背景：`check_misconceptions` 与 `check_generic_misconceptions` 做的是同一件事
+# ——「匹配点附近若在纠正误解，就不报警」——却各自维护了一份词表：前者 8 项
+# （含「不等于」「不同于」）、后者 6 项。同样的文本因此在两条路径上判定不一致
+# （含「不等于」的句子能抑制角色误解告警，却抑制不了通用模式告警）。
+# 现统一为本表，两条路径判定一致。
+_NEGATION_CUES: tuple[str, ...] = (
+    "不是",
+    "并非",
+    "并不",
+    "没有",
+    "错误",
+    "误解",
+    "不等于",
+    "不同于",
+)
+
+
+def _is_negation_context(text: str) -> bool:
+    """文本是否处在「纠正误解」的语境（用于抑制误报）"""
+    return any(cue in text for cue in _NEGATION_CUES)
+
+
 def extract_canon_claims(text: str, source_label: str) -> list[dict]:
     """
     从文本中提取设定声明
@@ -415,10 +438,7 @@ def check_misconceptions(
             end = min(len(text), match.end() + 40)
             surrounding = text[start:end]
 
-            negation_cues = ["不是", "并非", "并不", "没有", "错误", "误解", "不等于", "不同于"]
-            is_negation_context = any(cue in surrounding for cue in negation_cues)
-
-            if is_negation_context:
+            if _is_negation_context(surrounding):
                 # 文本正在纠正误解，不报警
                 continue
 
@@ -484,8 +504,7 @@ def check_generic_misconceptions(
             start = max(0, match.start() - 40)
             end = min(len(text), match.end() + 40)
             surrounding = text[start:end]
-            negation_cues = ["不是", "并非", "并不", "没有", "错误", "误解"]
-            if any(cue in surrounding for cue in negation_cues):
+            if _is_negation_context(surrounding):
                 continue
 
             warnings.append(
@@ -530,9 +549,6 @@ def check_character_consistency(
         for taboo in taboos:
             if not isinstance(taboo, str):
                 continue
-
-            # 将禁忌规则转化为检测模式
-            taboo.lower()
 
             # 感叹号禁忌
             if "感叹号" in taboo or "！" in taboo:

@@ -509,6 +509,15 @@ def main():
 
     operator_dir = (Path(args.base_dir) if args.base_dir else assets.default_base_dir()) / args.slug
 
+    # 角色目录不存在是前置错误：generate_data_context 此时返回的是一句
+    # 「错误：角色目录 … 不存在」的**文本**，旧实现照样把它写进 --output 文件，
+    # 下游（生成 persona/knowledge 的 Agent）会把错误文案当成有效数据上下文读进去。
+    # 因此先判定，失败时不落盘任何文件。
+    if not operator_dir.exists():
+        message = f"错误：角色目录 {operator_dir} 不存在"
+        print(message, file=sys.stderr)
+        cli.finish({"success": False, "error": f"角色目录 {operator_dir} 不存在"})
+
     result = generate_data_context(
         slug=args.slug,
         base_dir=args.base_dir,
@@ -521,9 +530,7 @@ def main():
     else:
         print(result)
 
-    if operator_dir.exists():
-        cli.finish({"success": True})
-    cli.finish({"success": False, "error": f"角色目录 {operator_dir} 不存在"})
+    cli.finish({"success": True})
 
 
 if __name__ == "__main__":

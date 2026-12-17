@@ -1083,6 +1083,9 @@ def main() -> None:
     if args.source == "local":
         if not args.file:
             parser.error("--source local 需要 --file 参数")
+        # 输入文件是前置条件：缺失/不可读应给出可读错误并以退出码 2 结束，
+        # 而不是让 parse_local_file 抛裸的 FileNotFoundError traceback
+        cli.require_input_file(args.file, "本地文件")
         result = parse_local_file(args.file)
     elif args.source == "prts":
         if not args.name:

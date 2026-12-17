@@ -47,6 +47,7 @@ import importlib
 import os
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -216,6 +217,10 @@ _current_mode: str = MODE_SUBPROCESS
 # 当前子进程超时（由 PipelineRunner 依据 PipelineConfig.tool_timeout 设置）
 _current_timeout: int = DEFAULT_TOOL_TIMEOUT
 
+# 保护 _current_mode / _current_timeout 的「临时切换 → 调用 → 恢复」临界区，
+# 让多个 PipelineRunner 实例（含多线程）互不干扰
+_mode_lock = threading.RLock()
+
 
 def run_tool(tool_name: str, args: list[str], description: str = "", interactive: bool = False) -> bool:
     """运行一个工具脚本（根据当前模式选择执行方式）
@@ -352,12 +357,43 @@ class PipelineRunner:
         self._set_mode(config.mode)
 
     def _set_mode(self, mode: str) -> None:
-        """设置全局执行模式与子进程超时"""
+        """设置执行模式与子进程超时
+
+        仍会同步模块级 ``_current_mode`` / ``_current_timeout``，以兼容
+        「直接调用模块级 ``run_tool``」的外部代码；但本 runner 自己的各 step
+        一律通过 :meth:`_run_tool` **显式传入**自身配置，不读全局值 ——
+        否则构造第二个 runner 会静默改掉第一个 runner 的行为（实测：
+        先建 function 模式的 A、再建 subprocess 模式的 B，A 随后按 subprocess 执行）。
+        """
         global _current_mode, _current_timeout
         if mode not in (MODE_SUBPROCESS, MODE_FUNCTION):
             raise ValueError(f"不支持的执行模式: {mode}，可选: {MODE_SUBPROCESS}, {MODE_FUNCTION}")
         _current_mode = mode
         _current_timeout = self.config.tool_timeout
+
+    def _run_tool(self, tool_name: str, args: list[str], description: str = "", interactive: bool = False) -> bool:
+        """以**本 runner 自己的**模式/超时运行工具。
+
+        模块级 ``run_tool`` 读 ``_current_mode`` / ``_current_timeout``，而这两个
+        全局量会被**任何** ``PipelineRunner.__init__`` 覆盖 —— 先建 function 模式的
+        A、再建 subprocess 模式的 B，A 之后就会按 subprocess 执行。
+
+        这里在调用前后把全局量临时切到本 runner 的配置并加锁，调用签名保持
+        ``run_tool(tool_name, args, description, interactive)`` 不变，因此既有
+        monkeypatch（测试替身）与外部调用方都不受影响；调用结束后恢复原值，
+        其他 runner 的状态不会被改写。
+        """
+        global _current_mode, _current_timeout
+        with _mode_lock:
+            saved_mode, saved_timeout = _current_mode, _current_timeout
+            _current_mode = self.config.mode
+            _current_timeout = self.config.tool_timeout
+            try:
+                # interactive 必须以关键字传入：与原调用点一致，
+                # 兼容只接受 3 个位置参数的测试替身 / 外部 monkeypatch
+                return run_tool(tool_name, args, description, interactive=interactive)
+            finally:
+                _current_mode, _current_timeout = saved_mode, saved_timeout
 
     def run_step(self, step_name: str) -> bool:
         """执行指定步骤
@@ -429,7 +465,7 @@ class PipelineRunner:
         operator_json = str(Path(cfg.output_dir) / ARTIFACT.OPERATOR_DATA)
 
         # 1a. 从 PRTS 获取角色数据
-        if not run_tool(
+        if not self._run_tool(
             "game_data_parser",
             ["--source", "prts", "--name", cfg.name, "--output", operator_json],
             f"获取 {cfg.name} 的 PRTS 数据",
@@ -451,7 +487,7 @@ class PipelineRunner:
             logger.info("提示: python3 story_extractor.py --discover DM --character %s", cfg.name)
             return True
 
-        if not run_tool("story_extractor", story_args, f"提取 {cfg.name} 的剧情对话"):
+        if not self._run_tool("story_extractor", story_args, f"提取 {cfg.name} 的剧情对话"):
             if cfg.strict:
                 logger.error("剧情提取失败（--strict 模式：视为失败）")
                 return False
@@ -536,7 +572,7 @@ class PipelineRunner:
 
         if cfg.interactive:
             args.append("--interactive")
-        return run_tool("context_annotator", args, f"语境化标注: {cfg.name}", interactive=cfg.interactive)
+        return self._run_tool("context_annotator", args, f"语境化标注: {cfg.name}", interactive=cfg.interactive)
 
     def step_analyze(self) -> bool:
         """步骤 3: 分析
@@ -564,7 +600,7 @@ class PipelineRunner:
             if cfg.semantic and tool_name == "speech_act_analyzer":
                 args.append("--semantic")
 
-            if not run_tool(tool_name, args, desc):
+            if not self._run_tool(tool_name, args, desc):
                 logger.warning("%s 失败，继续执行后续步骤", desc)
                 failed_tools.append(tool_name)
                 continue
@@ -601,7 +637,7 @@ class PipelineRunner:
             results.append(
                 (
                     "canon_checker",
-                    run_tool(
+                    self._run_tool(
                         "canon_checker",
                         ["--sources"]
                         + sources
@@ -619,7 +655,7 @@ class PipelineRunner:
             results.append(
                 (
                     "persona_validator",
-                    run_tool(
+                    self._run_tool(
                         "persona_validator",
                         [
                             "--persona",
@@ -668,7 +704,7 @@ class PipelineRunner:
             if context_name and context_name != name:
                 logger.warning("写入名以 context.json 为准：%s（--name 传入 %s）", context_name, name)
                 name = context_name
-        return run_tool(
+        return self._run_tool(
             "skill_writer",
             [
                 "--action",
@@ -715,7 +751,8 @@ def step_fetch(
         chapters=chapters or [],
         discover=discover or discover_prefix,
     )
-    # 跳过 slug 验证（兼容旧版调用，output_dir 已指定）
+    # slug 由 PipelineConfig.__post_init__ 从 name（或 output_dir 末级名）推导并校验；
+    # 旧注释称此处「跳过 slug 验证」，与实际行为不符。
     runner = PipelineRunner(cfg)
     return runner.step_fetch()
 

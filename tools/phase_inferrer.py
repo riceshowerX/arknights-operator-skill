@@ -42,7 +42,7 @@ from constants import (
     PHASE_WEAK_MARKERS,
 )
 from prts_client import fetch_page_categories as _fetch_page_categories
-from shared_utils import read_text_utf8, setup_logging
+from shared_utils import setup_logging
 
 logger = setup_logging("phase_inferrer")
 
@@ -990,7 +990,9 @@ def main():
         print(f"  置信度: {result.confidence}")
 
     if args.context_json:
-        ctx = json.loads(read_text_utf8(args.context_json))
+        import cli
+
+        ctx = cli.load_input_json(args.context_json)
         results = []
         for line in ctx.get("annotated_lines", []):
             results.append(

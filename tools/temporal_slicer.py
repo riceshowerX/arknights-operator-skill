@@ -28,7 +28,7 @@ if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
 from constants import ACT_TYPE_LABELS, PHASE_ORDER
-from shared_utils import atomic_write_json, read_text_utf8, setup_logging, split_sentences
+from shared_utils import atomic_write_json, setup_logging, split_sentences
 
 logger = setup_logging("temporal_slicer")
 
@@ -753,12 +753,14 @@ def generate_temporal_rules(
 
 
 def main():
+    import cli
+
     parser = argparse.ArgumentParser(description="时序切片器")
     parser.add_argument("--context-json", required=True, help="context.json 路径")
     parser.add_argument("--output", help="输出文件路径（默认 stdout）")
     args = parser.parse_args()
 
-    context = json.loads(read_text_utf8(args.context_json))
+    context = cli.load_input_json(args.context_json)
 
     # 构建切片
     slices = build_slices(context)

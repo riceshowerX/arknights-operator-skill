@@ -47,10 +47,17 @@ logger = logging.getLogger(__name__)
 PACKAGE_DATA_DIRNAME = "_data"
 
 #: 资产目录必须包含的文件（缺任一即视为「资产缺失」）
+#:
+#: 必须与打包清单 `.github/scripts/check_packaged_assets.py:REQUIRED_DATA` 逐项一致：
+#: 3.8.0 新增 `speech_act_prototypes.json` 时只更新了打包清单与文档，漏了本表，
+#: 导致 `cli.require_assets()` 对「wheel 少打一个 prototypes」完全无感，
+#: `speech_act_analyzer --semantic` 静默降级为无兜底。`tests/test_packaging.py`
+#: 会断言两份清单不再漂移。
 REQUIRED_DATA_FILES: tuple[str, ...] = (
     "operator_db.json",
     "emotion_lexicon.json",
     "speech_act_rules.json",
+    "speech_act_prototypes.json",
     "misconceptions.json",
     "context.schema.json",
     "pinyin_map.json",

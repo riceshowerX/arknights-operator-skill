@@ -234,10 +234,27 @@ def rollback_version(slug: str, version: str, base_dir: str | None = None, backu
             return backup_info
 
     # 复制版本文件
-    for file in ["knowledge.md", "persona.md", "meta.json", "SKILL.md"]:
-        src = version_dir / file
-        if src.exists():
-            shutil.copy2(src, skill_dir / file)
+    # 逐个 copy2 中途失败会让当前目录落在「新旧混血」状态：前几个文件来自目标
+    # 版本、后几个仍是旧版本，而 meta.json 尚未更新（version 仍指向旧版本）。
+    # 旧实现让异常直接冒泡成 traceback，用户无从知道已经覆盖了哪些文件。
+    copied: list[str] = []
+    try:
+        for file in ["knowledge.md", "persona.md", "meta.json", "SKILL.md"]:
+            src = version_dir / file
+            if src.exists():
+                shutil.copy2(src, skill_dir / file)
+                copied.append(file)
+    except OSError as exc:
+        return {
+            "success": False,
+            "error": f"回滚到 {version} 失败：{exc}",
+            "partial": True,
+            "copied": copied,
+            "note": (
+                f"已覆盖 {', '.join(copied) or '（无）'}，其余文件仍是回滚前的内容，"
+                "当前目录处于新旧混合状态。请排除占用/权限问题后重新执行回滚。"
+            ),
+        }
 
     # 目标版本没有、当前目录仍存在的受管文件：回滚后它们会与新版本内容混在一起
     managed_files = ["knowledge.md", "persona.md", "meta.json", "SKILL.md"]
@@ -312,18 +329,21 @@ def main():
 
     if args.action == "backup":
         if not args.slug:
-            print("错误：需要指定 --slug")
-            sys.exit(1)
+            result = {"success": False, "usage_error": True, "error": "需要指定 --slug"}
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            cli.finish(result)
         result = backup_version(args.slug, args.base_dir)
     elif args.action == "rollback":
         if not args.slug or not args.version:
-            print("错误：需要指定 --slug 和 --version")
-            sys.exit(1)
+            result = {"success": False, "usage_error": True, "error": "需要指定 --slug 和 --version"}
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            cli.finish(result)
         result = rollback_version(args.slug, args.version, args.base_dir, backup_before=args.backup)
     elif args.action == "list":
         if not args.slug:
-            print("错误：需要指定 --slug")
-            sys.exit(1)
+            result = {"success": False, "usage_error": True, "error": "需要指定 --slug"}
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            cli.finish(result)
         result = list_versions(args.slug, args.base_dir)
 
     print(json.dumps(result, ensure_ascii=False, indent=2))

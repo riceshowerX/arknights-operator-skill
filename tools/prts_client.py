@@ -227,22 +227,75 @@ def fetch_activity_info(page_title: str) -> dict:
     in_template = False
     depth = 0
     for line in wikitext.split("\n"):
-        if "活动信息" in line and "{{" in line:
-            in_template = True
-            depth = line.count("{{") - line.count("}}")
-        if in_template:
-            for segment in line.split("|"):
-                if "=" in segment:
-                    key, _, value = segment.partition("=")
-                    key = key.strip()
-                    value = value.strip()
-                    if key and value and not key.startswith("{"):
-                        info[key] = value
-            depth += line.count("{{") - line.count("}}")
-            if depth <= 0:
-                break
+        opens = line.count("{{")
+        closes = line.count("}}")
+        if not in_template:
+            # 只在模板外才识别起始行：一旦进入模板，后续行里出现的「活动信息」
+            # 不得重置 depth（否则会把已累积的深度清零，重新开始吞后面的内容）。
+            if "活动信息" in line and opens:
+                in_template = True
+                depth = opens - closes
+                # 先收集本行字段再判闭合：单行模板 {{活动信息|名称=X}} 的字段就在本行
+                _collect_template_fields(line, info)
+                if depth <= 0:
+                    break
+            continue
+
+        # 模板内：先收集本行字段，再按本行净深度推进
+        _collect_template_fields(line, info)
+        depth += opens - closes
+        if depth <= 0:
+            break
 
     return info
+
+
+def _collect_template_fields(line: str, info: dict) -> None:
+    """把模板行按顶层 ``|`` 拆成 ``key=value`` 写入 ``info``。
+
+    嵌套模板内部的 ``|`` 不算字段分隔符（``{{color|red|警告}}`` 这类写法不能
+    拆成 ``color=red`` 与 ``警告`` 两个字段）。
+
+    行首的 ``{{`` 属于**外层**模板自身（``{{活动信息|名称=X}}``），不是一层嵌套，
+    跳过它才能让单行模板的字段被正确切分；``}}`` 同理只在已处于嵌套层时递减，
+    保证 depth 不会因为外层闭合而被减成负数。
+    """
+    depth = 0
+    segments: list[str] = []
+    current: list[str] = []
+    i = 2 if line.lstrip().startswith("{{") else 0
+    n = len(line)
+    while i < n:
+        if line.startswith("{{", i):
+            depth += 1
+            current.append("{{")
+            i += 2
+            continue
+        if line.startswith("}}", i):
+            if depth > 0:
+                depth -= 1
+                current.append("}}")
+            # depth == 0 时这是**外层**模板自身的闭合符，不属于任何字段值
+            i += 2
+            continue
+        ch = line[i]
+        if ch == "|" and depth == 0:
+            segments.append("".join(current))
+            current = []
+            i += 1
+            continue
+        current.append(ch)
+        i += 1
+    segments.append("".join(current))
+
+    for segment in segments:
+        if "=" not in segment:
+            continue
+        key, _, value = segment.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if key and value and not key.startswith("{"):
+            info[key] = value
 
 
 # ──────────────────────────────────────────────

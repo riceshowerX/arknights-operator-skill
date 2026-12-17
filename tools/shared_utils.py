@@ -256,6 +256,53 @@ def load_json_safe(filepath: str | Path) -> dict | None:
         return None
 
 
+class InputFileError(Exception):
+    """必需的输入文件无法读取或解析（CLI 应映射为退出码 2）。
+
+    背景：各工具的 ``main()`` 原本直接 ``json.loads(read_text_utf8(path))``，
+    路径写错或文件损坏时会把 ``FileNotFoundError`` / ``JSONDecodeError``
+    的整段 traceback 抛给用户，且退出码是 1（运行期失败）而不是 2
+    （用法/前置错误）。本异常配合 :func:`load_json_required` 把这类
+    「输入没给对」统一收敛成一条可读的错误信息。
+    """
+
+    def __init__(self, filepath: str | Path, reason: str) -> None:
+        self.filepath = Path(filepath)
+        self.reason = reason
+        super().__init__(f"输入文件不可用：{self.filepath}（{reason}）")
+
+
+def load_json_required(filepath: str | Path) -> dict:
+    """加载**必需**的 JSON 输入文件，失败时抛 :class:`InputFileError`。
+
+    与 :func:`load_json_safe` 的区别：本函数用于「没有它就无法继续」的
+    输入（``--context-json`` 等），不静默返回 None。
+
+    Args:
+        filepath: JSON 文件路径
+
+    Returns:
+        解析后的顶层对象（必须是 dict）
+
+    Raises:
+        InputFileError: 文件不存在 / 不可读 / 非合法 JSON / 顶层不是对象
+    """
+    path = Path(filepath)
+    if not path.exists():
+        raise InputFileError(path, "文件不存在")
+    if path.is_dir():
+        raise InputFileError(path, "路径是目录而不是文件")
+    try:
+        data = json.loads(read_text_utf8(path))
+    except json.JSONDecodeError as exc:
+        raise InputFileError(path, f"不是合法 JSON：{exc}") from exc
+    except OSError as exc:
+        raise InputFileError(path, f"读取失败：{exc}") from exc
+    if not isinstance(data, dict):
+        raise InputFileError(path, f"顶层应为 JSON 对象，实际是 {type(data).__name__}")
+    return data
+
+
 # ──────────────────────────────────────────────
 # 文本读取（编码兼容）
 # ──────────────────────────────────────────────
@@ -573,7 +620,11 @@ _CONTEXT_SCHEMA_VERSION = "1.1.0"
 
 # AnnotatedLine id 格式: V001 / S001 / A001
 _LINE_ID_RE = re.compile(r"^[VSA]\d{3,}$")
-_SLUG_FORMAT_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+# slug 格式：复用 constants.SLUG_RE 这一唯一真源。
+# 此前这里另写了一条 ^[a-z0-9]+(-[a-z0-9]+)*$，与 SLUG_RE（^[a-z0-9][-a-z0-9]*$）
+# 判定不一致：validate_slug 放行的 "w-" / "a--b" 会被本函数判成非法，
+# 于是 pipeline 认可的 slug 刚写进 context.json 就被自己的 schema 校验报错。
+_SLUG_FORMAT_RE = SLUG_RE
 
 
 class SchemaValidationError(Exception):

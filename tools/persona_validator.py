@@ -1563,12 +1563,25 @@ def main():
     args = parser.parse_args()
 
     if not args.dialogues and not args.context_json:
-        print("错误：请指定 --dialogues（传统模式）或 --context-json（语境化模式）", file=sys.stderr)
-        sys.exit(1)
+        import cli
+
+        cli.fail_usage("请指定 --dialogues（传统模式）或 --context-json（语境化模式）")
+
+    # 先确认必需输入可读，避免在解析完 persona 后才因路径写错而抛 traceback
+    import cli
+
+    cli.require_input_file(args.persona, "persona.md")
 
     if args.context_json:
+        # 预校验：让路径写错 / 文件损坏得到一条可读错误，而不是 validate_with_context
+        # 内部抛出的裸 JSONDecodeError（validate_with_context 接收路径，保持签名不变）
+        cli.load_input_json(args.context_json)
         result = validate_with_context(args.persona, args.context_json)
     else:
+        cli.require_input_file(args.dialogues, "对话数据文件")
+        if args.format == "prts-json":
+            # 预校验 JSON，避免 load_dialogues 抛裸的 JSONDecodeError
+            cli.load_input_json(args.dialogues)
         result = validate(args.persona, args.dialogues, args.format)
 
     text = json.dumps(result, ensure_ascii=False, indent=2)

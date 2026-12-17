@@ -73,8 +73,11 @@ v3.6.0 之前的三个 P0 缺陷全部源于**契约漂移**——同一个文�
 | `tools/_data/` | 7 个 JSON：`operator_db` / `emotion_lexicon` / `speech_act_rules` / `speech_act_prototypes` / `misconceptions` / `context.schema` / `pinyin_map` | `assets.data_dir()`（四级回退） | `ARKNIGHTS_DATA_DIR` |
 | `tools/_prompts/` | 7 个模板 md（v3.6.1 起随 wheel 分发） | `assets.prompts_dir()`（三级回退，兼容旧仓库根 `prompts/`） | `ARKNIGHTS_PROMPTS_DIR` |
 
-CI 与 Release 工作流对两者都有**数量断言**（6 JSON + 7 md），发出一个「装完就崩」
-的包会直接失败。
+CI 与 Release 工作流对两者都有**逐项点名断言**（`.github/scripts/check_packaged_assets.py`：
+7 JSON + 7 md，缺哪个报哪个），发出一个「装完就崩」的包会直接失败。
+运行时另有 `cli.require_assets()` 在各 CLI 入口做同样的自检，
+其清单 `assets.REQUIRED_DATA_FILES` 与打包清单**必须逐项一致**
+（`tests/test_packaging.py` 会断言不漂移）。
 
 ## 6. 关系图谱的边类型（v3.6.1 起）
 

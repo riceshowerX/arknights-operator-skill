@@ -239,6 +239,10 @@ def _extract_script_dialogues(wikitext: str, character: str) -> list[dict]:
             else:
                 break
 
+        # 归一化说话人名：PRTS 剧情里同一角色常带括号注释（特蕾西娅(幼年)）或
+        # 用别名（魔王），不归一化会把目标角色的台词判成他人台词而整条丢弃。
+        speaker = normalize_speaker_name(speaker, character)
+
         results.append(
             {
                 "speaker": speaker,
@@ -287,6 +291,9 @@ def _extract_wikitext_dialogues(wikitext: str, character: str) -> list[dict]:
             # 过滤空文本
             if not clean_text:
                 continue
+
+            # 归一化说话人名（括号注释 / 别名），与脚本格式保持同一口径
+            speaker = normalize_speaker_name(speaker, character)
 
             results.append(
                 {

@@ -30,7 +30,7 @@ if str(_TOOLS_DIR) not in sys.path:
 import assets
 import cli
 from constants import ACT_TYPE_ALIASES, ACT_TYPE_LABELS
-from shared_utils import atomic_write_json, read_text_utf8, setup_logging
+from shared_utils import atomic_write_json, setup_logging
 
 logger = setup_logging("speech_act_analyzer")
 
@@ -662,7 +662,7 @@ def main():
     )
     args = parser.parse_args()
 
-    context = json.loads(read_text_utf8(args.context_json))
+    context = cli.load_input_json(args.context_json)
 
     # 语义兜底（默认关闭，--semantic 显式开启）
     matcher = build_semantic_matcher() if args.semantic else None

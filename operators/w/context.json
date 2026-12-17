@@ -53,8 +53,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V001",
@@ -78,8 +77,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V002",
@@ -97,8 +95,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V003",
@@ -122,8 +119,7 @@
           "confidence": 0.5
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V004",
@@ -147,8 +143,7 @@
           "confidence": 0.5
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V005",
@@ -166,8 +161,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V006",
@@ -185,8 +179,7 @@
         "situation_type": "comfort"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V007",
@@ -204,8 +197,7 @@
         "situation_type": "comfort"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V008",
@@ -223,8 +215,7 @@
         "situation_type": "comfort"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "V009",
@@ -248,8 +239,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V010",
@@ -273,8 +263,7 @@
           "confidence": 0.8
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V011",
@@ -298,8 +287,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V012",
@@ -323,8 +311,7 @@
           "confidence": 0.9
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V013",
@@ -342,8 +329,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V014",
@@ -367,8 +353,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V015",
@@ -392,8 +377,7 @@
           "confidence": 0.85
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V016",
@@ -411,8 +395,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V017",
@@ -436,8 +419,7 @@
           "confidence": 0.75
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V018",
@@ -455,8 +437,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V019",
@@ -474,8 +455,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V020",
@@ -499,8 +479,7 @@
           "confidence": 0.85
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V021",
@@ -524,8 +503,7 @@
           "confidence": 0.75
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V022",
@@ -549,8 +527,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V023",
@@ -568,8 +545,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V024",
@@ -593,8 +569,7 @@
           "confidence": 0.82
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V025",
@@ -612,8 +587,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V026",
@@ -631,8 +605,7 @@
         "situation_type": "battle"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V027",
@@ -650,8 +623,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V028",
@@ -675,8 +647,7 @@
           "confidence": 0.5
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V029",
@@ -694,8 +665,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V030",
@@ -719,8 +689,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V031",
@@ -738,8 +707,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V032",
@@ -768,8 +736,7 @@
           "confidence": 0.5
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V033",
@@ -787,8 +754,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V034",
@@ -806,8 +772,7 @@
         "situation_type": "casual"
       },
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V035",
@@ -836,8 +801,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V036",
@@ -861,8 +825,7 @@
           "confidence": 0.5
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "V037",
@@ -886,8 +849,7 @@
           "confidence": 0.8
         }
       ],
-      "emotion": {},
-      "_inference_scope": "corpus"
+      "emotion": {}
     },
     {
       "id": "S000",
@@ -912,8 +874,7 @@
           "confidence": 0.7
         }
       ],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "S001",
@@ -932,8 +893,7 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "S002",
@@ -952,8 +912,7 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "S003",
@@ -972,8 +931,7 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "S004",
@@ -998,8 +956,7 @@
           "confidence": 0.5
         }
       ],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "S005",
@@ -1025,8 +982,7 @@
           "context_boost": "preceded_by_question"
         }
       ],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "S006",
@@ -1045,8 +1001,7 @@
       },
       "narration": [],
       "speech_acts": [],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "S007",
@@ -1072,8 +1027,7 @@
           "context_boost": "follow_up_question"
         }
       ],
-      "emotion": {},
-      "_inference_scope": "line"
+      "emotion": {}
     },
     {
       "id": "A000",

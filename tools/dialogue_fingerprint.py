@@ -41,6 +41,7 @@ if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
 import assets
+import cli
 from shared_utils import atomic_write_text, read_text_utf8
 from shared_utils import split_sentences as _shared_split_sentences
 
@@ -1250,6 +1251,11 @@ def compute_shifts(global_fp: dict, slices: dict) -> dict:
 
 
 def main():
+    # 本模块从资产目录读 emotion_lexicon.json：安装态（wheel）资产缺失时必须
+    # 显式失败，而不是静默退回内建词典 —— 否则同一份语料在仓库态与安装态
+    # 会得到两套不同的指纹（其余 4 个消费资产的工具都做了这个自检）。
+    cli.require_assets()
+
     parser = argparse.ArgumentParser(
         description="对话指纹分析器 — 从角色对话中提取量化语言特征（支持语境化分析）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1278,23 +1284,24 @@ def main():
 
     # 互斥校验
     if args.context_json and args.input:
-        print("错误：--context-json 和 --input 互斥，请选择一种模式", file=sys.stderr)
-        sys.exit(1)
+        cli.fail_usage("--context-json 和 --input 互斥，请选择一种模式")
 
     if not args.context_json and not args.input:
-        print("错误：请指定 --context-json（语境化模式）或 --input（传统模式）", file=sys.stderr)
-        sys.exit(1)
+        cli.fail_usage("请指定 --context-json（语境化模式）或 --input（传统模式）")
 
     if args.context_json:
         # 语境化模式
-        context = json.loads(read_text_utf8(args.context_json))
+        context = cli.load_input_json(args.context_json)
         report = generate_contextual_fingerprint(context)
     else:
         # 传统模式
-        dialogues = load_dialogues(args.input, args.format)
+        try:
+            dialogues = load_dialogues(args.input, args.format)
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            cli.fail_usage(f"无法读取对话数据 {args.input}：{exc}")
         if not dialogues:
             print("错误：未找到任何对话数据", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(cli.EXIT_FAILURE)
         report = generate_fingerprint(dialogues, args.name)
 
     text = json.dumps(report, ensure_ascii=False, indent=2)

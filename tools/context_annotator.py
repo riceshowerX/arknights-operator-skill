@@ -121,6 +121,11 @@ def load_timeline(knowledge_path: str | None) -> list[dict[str, Any]]:
 
     ``knowledge_path`` 为空、文件不存在或没有标准时间线格式时返回空列表：
     时间线是角色特有信息，不能回填其他角色的默认分期。
+
+    knowledge.md 是**可选**输入（pipeline 的设计是「不存在时照常标注，仅
+    timeline 为空」），因此这里对「读不出来」一律降级为空 + 告警，而不是
+    让整个 annotate 步骤在做完昂贵工作后崩掉。旧实现只捕获 FileNotFoundError，
+    路径不在白名单（ValueError）或文件不可读/是目录（OSError）都会抛 traceback。
     """
     if not knowledge_path:
         return []
@@ -128,6 +133,9 @@ def load_timeline(knowledge_path: str | None) -> list[dict[str, Any]]:
         safe_path = _validate_path(knowledge_path)
         text = read_text_utf8(safe_path)
     except FileNotFoundError:
+        return []
+    except (ValueError, OSError) as exc:
+        logger.warning("knowledge.md 不可用（%s），不加载时间线：%s", knowledge_path, exc)
         return []
 
     timeline: list[dict[str, Any]] = []
@@ -740,9 +748,12 @@ def main() -> None:
     context = build_context_json(operator_data, story_data_list, timeline, interactive=args.interactive)
 
     # 清理内部字段（不输出到最终 JSON）
+    # 三者必须一起 pop：_inference_scope 曾被漏掉，导致它随 context.json 落盘
+    # （随包两个档案共 84 行泄漏），既污染 schema 又让下游误当成正式字段。
     for line in context["annotated_lines"]:
         line.pop("_inference_source", None)
         line.pop("_inference_confidence", None)
+        line.pop("_inference_scope", None)
 
     # 添加 schema 版本号
     context["schema_version"] = "1.1.0"

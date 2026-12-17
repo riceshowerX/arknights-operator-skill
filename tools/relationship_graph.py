@@ -939,6 +939,10 @@ _PLACEHOLDER_INTERLOCUTORS = frozenset(
     }
 )
 
+# 置信度字符串 → 排序权重（high > medium > low > 未知）。仅用于排序，
+# 不要用它替代 confidence 字段本身。
+_CONFIDENCE_RANK: dict[str, int] = {"high": 3, "medium": 2, "low": 1}
+
 
 def _resolve_interlocutor(raw: object, db: dict, aliases: dict) -> str | None:
     """把行内 interlocutor 解析成可作节点的关系对象。
@@ -1219,7 +1223,12 @@ def generate_contextual_relationships(
         by_type[rel.get("type", "unknown")] += 1
     top_relations = sorted(
         annotated_relations,
-        key=lambda r: (r.get("strength") or 0, r.get("confidence") or 0),
+        # 置信度是字符串，直接参与排序会按字典序得出 low > medium > high
+        # （"high" < "low" < "medium"），与「高置信度靠前」的意图正好相反。
+        key=lambda r: (
+            r.get("strength") or 0,
+            _CONFIDENCE_RANK.get(str(r.get("confidence")), 0),
+        ),
         reverse=True,
     )[:5]
 
@@ -1395,19 +1404,17 @@ def main():
 
     # 互斥校验
     if args.context_json and args.input:
-        print("错误：--context-json 和 --input 互斥，请选择一种模式", file=sys.stderr)
-        sys.exit(1)
+        cli.fail_usage("--context-json 和 --input 互斥，请选择一种模式")
 
     if not args.context_json and not args.input:
-        print("错误：请指定 --context-json（语境化模式）或 --input（传统模式）", file=sys.stderr)
-        sys.exit(1)
+        cli.fail_usage("请指定 --context-json（语境化模式）或 --input（传统模式）")
 
     # 加载角色名库
     operator_db, alias_map = load_operator_db(args.operator_db)
 
     if args.context_json:
         # 语境化模式
-        context = json.loads(read_text_utf8(args.context_json))
+        context = cli.load_input_json(args.context_json)
 
         result = generate_contextual_relationships(context, operator_db, alias_map)
 

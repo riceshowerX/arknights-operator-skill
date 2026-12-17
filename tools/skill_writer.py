@@ -223,7 +223,27 @@ def delete_skill(slug: str, base_dir: str | None = None, force: bool = False) ->
         return {"success": False, "error": "需要 --force 参数确认删除", "confirm_required": True}
 
     # 删除目录
-    shutil.rmtree(skill_dir)
+    # rmtree 可能中途失败（Windows 上文件被占用 / 只读属性 → PermissionError），
+    # 此时目录已**部分删除**。旧实现直接让异常冒泡成 traceback，用户既看不到
+    # 「删到哪一步」，也可能留下一个半残的 Skill 目录却以为只是报错。
+    try:
+        shutil.rmtree(skill_dir)
+    except OSError as exc:
+        remaining = []
+        try:
+            remaining = sorted(p.name for p in skill_dir.iterdir())
+        except OSError:
+            remaining = ["<目录已不可读>"]
+        return {
+            "success": False,
+            "error": f"删除 Skill {slug} 失败：{exc}",
+            "partial": True,
+            "remaining": remaining,
+            "note": (
+                f"目录未被完整删除，剩余条目：{', '.join(remaining)}。"
+                "请关闭占用该目录的程序（或清除只读属性）后重试，并人工确认残留内容。"
+            ),
+        }
 
     result = {"success": True, "deleted": slug}
     if missing:

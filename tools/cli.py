@@ -23,7 +23,8 @@ CLI 退出码与安全输出 —— 统一进程退出语义
 """
 
 import sys
-from typing import Any, TextIO
+from pathlib import Path
+from typing import Any, NoReturn, TextIO
 
 # ──────────────────────────────────────────────
 # 退出码常量
@@ -88,6 +89,74 @@ def require_assets() -> None:
     except assets.DataAssetsMissingError as exc:
         print(f"错误：{exc}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE) from exc
+
+
+def load_input_json(path: str) -> dict:
+    """加载必需的 JSON 输入文件；不可用时以退出码 2 结束进程。
+
+    替代各工具 ``main()`` 里裸的 ``json.loads(read_text_utf8(path))`` ——
+    后者在路径写错 / 文件损坏时会抛整段 traceback，且退出码是 1 而不是 2。
+
+    Args:
+        path: 输入 JSON 文件路径（``--context-json`` 等必需参数）
+
+    Returns:
+        解析后的顶层对象（dict）
+
+    Raises:
+        SystemExit: 输入不可用时抛出，退出码 :data:`EXIT_USAGE`
+    """
+    from shared_utils import InputFileError, load_json_required
+
+    try:
+        data: dict = load_json_required(path)
+    except InputFileError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE) from exc
+    return data
+
+
+def require_input_file(path: str, what: str = "输入文件") -> str:
+    """确认必需的文本输入文件可读，返回其文本；不可用时以退出码 2 结束进程。
+
+    Args:
+        path: 输入文件路径（``--persona`` / ``--dialogues`` 等必需参数）
+        what: 错误信息中的人类可读名称
+
+    Returns:
+        文件文本内容
+
+    Raises:
+        SystemExit: 输入不可用时抛出，退出码 :data:`EXIT_USAGE`
+    """
+    from shared_utils import read_text_utf8
+
+    p = Path(path)
+    if not p.exists():
+        print(f"错误：{what}不存在：{p}", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+    if p.is_dir():
+        print(f"错误：{what}是目录而不是文件：{p}", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+    try:
+        text: str = read_text_utf8(p)
+    except OSError as exc:
+        print(f"错误：{what}读取失败：{p}（{exc}）", file=sys.stderr)
+        raise SystemExit(EXIT_USAGE) from exc
+    return text
+
+
+def fail_usage(message: str) -> "NoReturn":
+    """以退出码 2 结束进程并打印用法/前置错误（统一替代各模块裸的 ``sys.exit(1)``）。
+
+    Args:
+        message: 人类可读的错误描述
+
+    Raises:
+        SystemExit: 总是抛出，退出码 :data:`EXIT_USAGE`
+    """
+    print(f"错误：{message}", file=sys.stderr)
+    raise SystemExit(EXIT_USAGE)
 
 
 # ──────────────────────────────────────────────
