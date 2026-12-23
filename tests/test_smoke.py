@@ -190,7 +190,9 @@ class TestStoryExtractor(unittest.TestCase):
         from story_extractor import infer_phase
 
         self.assertEqual(infer_phase("", "BB-ST-3 灵魂尽头/NBT"), "babel")
-        self.assertEqual(infer_phase("", "第8章/怒号光明"), "babel")
+        # 第8章《怒号光明》主线现场为切尔诺伯格，第9章《风暴瞭望》进入维多利亚篇
+        self.assertEqual(infer_phase("", "第8章/怒号光明"), "chernobog")
+        self.assertEqual(infer_phase("", "第9章/风暴瞭望"), "resurrected")
         self.assertEqual(infer_phase("", "第14章/慈悲灯塔"), "resurrected")
         # DM 系列 = 生于黑夜（W 的活动，讲述卡兹戴尔内战时期的巴别塔故事）
         # v3.5.1 修正：DM 映射从 early 改为 babel（生于黑夜发生在巴别塔时期）

@@ -23,71 +23,61 @@ python -m pytest tests/ --cov=tools --cov-branch --cov-report=html
 - **统计范围**：`source = ["tools"]`（仅统计 tools 目录）
 - **排除项**：`__init__.py`、`if __name__ == "__main__"`、`pragma: no cover` 标记的代码
 
-## 当前基线（v3.8.0 · 实测快照）
+## 当前基线（v3.8.2 · 实测快照）
 
-> 数字由 `python -m pytest tests/ --cov=tools --cov-branch` 实测生成。
-> 快照时间：v3.8.0（新增 `tests/test_v380.py`，96 个用例）。
+> 数字由 `pytest --cov=tools --cov-branch --cov-report=json` 实测生成（2026-12-23）。
+> 用例覆盖第一、二轮全量审查修复（含 `test_audit_fixes_v382.py`、`test_audit_fixes_v382_round2.py` 与内置拼音表）。
 
 | 指标 | 实测 | 说明 |
 |---|---|---|
-| 用例数 | **574 passed / 2 subtests** | v3.7.1 为 465 |
-| 行覆盖（Stmts） | **70.19%**（4376 / 5971） | 语句覆盖 |
-| 分支覆盖（Branch） | **63.64%**（1801 / 2830） | 需 `branch = true` 才统计 |
-| **综合（Cover）** | **70.19%** | `(4376 + 1801) / (5971 + 2830)`，CI 门禁口径 |
+| 用例数 | **709 passed / 2 subtests** | 无 `pypinyin` 与含 `pypinyin` 环境结果一致 |
+| 行覆盖（Stmts） | **71.05%**（5281 / 7433） | 语句覆盖 |
+| 分支覆盖（Branch） | **61.23%**（2208 / 3606） | 需 `branch = true` 才统计 |
+| **综合（Cover）** | **67.84%** | CI `pytest --cov` 合并统计口径 |
 
-**CI 门禁：`--cov-fail-under=66`**（v3.7.1 为 58）。当前综合 70.19%，
-余量约 4.2 个百分点。
+**CI 门禁：`--cov-fail-under=66`**。当前综合 67.84%，余量约 1.84 个百分点。
 
 ### 模块明细（综合覆盖率降序）
 
 | 模块 | 行覆盖 | 分支覆盖 | 综合 | 语句数 |
 |---|---|---|---|---|
-| `constants.py` | 100% | — | 100.00% | 51 |
-| `cli.py` | 90% | 90% | 90.00% | 40 |
-| `data_injector.py` | 86% | 81% | 84.39% | 314 |
-| `artifacts.py` | 82% | — | 81.82% | 11 |
-| `prts_client.py` | 83% | 75% | 80.81% | 128 |
-| `relationship_graph.py` | 81% | 76% | 79.08% | 612 |
-| `context_annotator.py` | 80% | 74% | 78.57% | 282 |
-| `shared_utils.py` | 78% | 74% | 76.86% | 322 |
-| `persona_validator.py` | 81% | 66% | 75.41% | 612 |
-| `speech_act_analyzer.py` | 76% | 66% | 72.93% | 306 |
-| `temporal_slicer.py` | 76% | 63% | 71.86% | 327 |
-| `phase_inferrer.py` | 72% | 68% | 70.52% | 420 |
-| `semantic_matcher.py` | 74% | 62% | 70.39% | 165 |
-| `assets.py` | 75% | 50% | 69.42% | 95 |
-| `canon_checker.py` | 68% | 66% | 67.59% | 330 |
-| `version_manager.py` | 69% | 50% | 63.60% | 183 |
-| `dialogue_fingerprint.py` | 64% | 53% | 60.20% | 516 |
-| `skill_writer.py` | 63% | 53% | 59.91% | 152 |
-| `game_data_parser.py` | 64% | 49% | 59.22% | 531 |
-| `pipeline.py` | 60% | 44% | 56.34% | 349 |
-| `story_extractor.py` | 58% | 48% | 54.57% | 225 |
-
-### v3.8.0 覆盖率变化
-
-| 模块 | v3.7.1 | v3.8.0 | 说明 |
-|---|---|---|---|
-| `cli.py` | 36.0% | 90.0% | 退出码全分支、`SystemExit`、资产自检、GBK 兜底输出 |
-| `prts_client.py` | 44.2% | 80.8% | 离线短路、分类缓存、可重试/不可重试错误、活动模板解析 |
-| `speech_act_analyzer.py` | 41.6% | 72.9% | 语义兜底阈值、不进画像、行为链、情绪不对称、行为规则 |
-| `game_data_parser.py` | 49.0% | 59.2% | 嵌套模板配平、语音截断回归、档案/语音/Charinfo 解析 |
-| `phase_inferrer.py` | 65.4% | 70.5% | 时期档案四条判定路径、时间线抽取、scope 分级 |
-| 全项目 | 65.42% | 70.19% | 新增 96 个用例，含 3.8.0 全部新符号 |
+| `constants.py` | 97.5% | 88.9% | 95.92% | 80 |
+| `_pinyin_chars.py` | 100.0% | 75.0% | 92.86% | 10 |
+| `data_injector.py` | 94.6% | 87.3% | 92.23% | 336 |
+| `artifacts.py` | 81.8% | — | 81.82% | 11 |
+| `persona_validator.py` | 85.0% | 73.9% | 80.97% | 694 |
+| `relationship_graph.py` | 80.9% | 75.0% | 78.82% | 648 |
+| `context_annotator.py` | 80.9% | 66.0% | 76.67% | 397 |
+| `temporal_slicer.py` | 78.3% | 68.9% | 75.38% | 364 |
+| `shared_utils.py` | 76.9% | 72.0% | 75.11% | 425 |
+| `assets.py` | 76.8% | 53.8% | 71.90% | 95 |
+| `semantic_matcher.py` | 74.0% | 63.4% | 70.72% | 181 |
+| `speech_act_analyzer.py` | 73.0% | 62.5% | 69.48% | 330 |
+| `version_manager.py` | 72.9% | 56.2% | 68.00% | 229 |
+| `phase_inferrer.py` | 68.4% | 64.4% | 67.04% | 472 |
+| `canon_checker.py` | 67.2% | 65.6% | 66.60% | 341 |
+| `skill_writer.py` | 69.7% | 56.9% | 66.00% | 178 |
+| `cli.py` | 64.2% | 71.4% | 65.43% | 67 |
+| `pipeline.py` | 64.9% | 54.3% | 62.08% | 507 |
+| `game_data_parser.py` | 65.1% | 50.0% | 60.30% | 763 |
+| `prts_client.py` | 64.7% | 50.0% | 60.22% | 258 |
+| `dialogue_fingerprint.py` | 61.5% | 50.4% | 57.68% | 540 |
+| `story_extractor.py` | 31.6% | 21.7% | 28.10% | 507 |
 
 ## 提升方向
 
-1. `story_extractor.py`（54.6%）与 `pipeline.py`（56.3%）的主流程与失败分支
-2. `dialogue_fingerprint.py`（60.2%）的指纹维度边界值
-3. 验证器 `canon_checker.py`（67.6%）的冲突判定矩阵
+1. `story_extractor.py`（28.1%）的主流程与失败分支（多数依赖 PRTS 网络抓取与剧情子页组合，适合用录制语料做离线回放测试）
+2. `dialogue_fingerprint.py`（57.7%）的维度边界值与长文本分支
+3. `prts_client.py`（60.2%）与 `game_data_parser.py`（60.3%）的网络重试与模板异常分支
 
 ## CI 集成
 
-GitHub Actions（`.github/workflows/ci.yml`）的 `test` job 在全部矩阵任务（Ubuntu 3.10/3.11/3.12 与
+GitHub Actions（`.github/workflows/ci.yml`）的 `test` job 在全部矩阵任务（Ubuntu 3.10 / 3.11 / 3.12 / 3.13 与
 Windows 3.12）上运行覆盖率门禁 `--cov-fail-under=66`。
 
 ## 注意事项
 
-- 覆盖率是**必要非充分**指标——高覆盖率不等于高质量。3.8.0 新增用例的重点不是「把行点亮」，
-  而是锁住几条会静默出错的路径：模板截断、先验压过证据、跨时期台词冒充铁证、切片退化时误报时期数。
+- 覆盖率是**必要非充分**指标——高覆盖率不等于高质量。回归测试的重点是锁住会静默出错的路径：
+  模板字段被内链切断、先验压过证据、跨时期台词冒充铁证、切片退化时误报时期数、slug 跨环境漂移、
+  缺正文或缺来源文件时假成功。
 - 重点关注分支覆盖率（Branch）而非仅行覆盖率（Stmts）。

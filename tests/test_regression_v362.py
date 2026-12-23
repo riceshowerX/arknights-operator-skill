@@ -344,17 +344,31 @@ class TestTemporalSlicerV362:
 
 class TestPersonaScoreV362:
     def test_untestable_layers_excluded_and_weights_renormalized(self):
-        layers = {name: {"score": 100, "testable_rules": 2} for name in persona_validator.LAYER_WEIGHTS}
+        core_keys = ("layer0", "layer1", "layer2", "layer3", "layer4", "layer5")
+        layers = {name: {"score": 100, "testable_rules": 2} for name in core_keys}
         layers["layer0"] = {"score": 80, "testable_rules": 4}
         layers["layer1"] = {"score": None, "testable_rules": 0}
         layers["layer2"] = {"score": 50, "testable_checks": 2}
         layers["layer3"] = {"score": None, "testable_rules": 0}
         layers["layer4"] = {"score": None, "testable_rules": 0}
         layers["layer5"] = {"score": None, "testable_taboos": 0}
+        # 显式 skipped=True 的扩展层即使带 score 也不参与加权
+        layers["style_consistency"] = {"score": 100, "testable_checks": 0, "skipped": True}
         score = persona_validator._weighted_overall_score(layers)
         expected = (80 * 0.35 + 50 * 0.20) / (0.35 + 0.20)
         assert score == pytest.approx(expected)
         assert persona_validator._scored_layers(layers) == ["layer0", "layer2"]
+
+    def test_extended_layers_included_when_scorable(self):
+        layers = {
+            "layer0": {"score": 100, "testable_rules": 2},
+            "style_consistency": {"score": 0, "testable_checks": 1},
+        }
+        expected = (100 * persona_validator.LAYER_WEIGHTS["layer0"]) / (
+            persona_validator.LAYER_WEIGHTS["layer0"] + persona_validator.LAYER_WEIGHTS["style_consistency"]
+        )
+        assert persona_validator._weighted_overall_score(layers) == pytest.approx(expected)
+        assert persona_validator._scored_layers(layers) == ["layer0", "style_consistency"]
 
     def test_no_testable_rules_returns_none_score(self):
         res0 = persona_validator.validate_layer0(["我在。"], [])

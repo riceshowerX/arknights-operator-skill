@@ -1066,15 +1066,18 @@ def _lines_to_dialogues(annotated_lines: list[dict], source_filter: str | None =
             注：主管线当前以 ``None`` 调用，参数保留为兼容外部调用。
     """
     result = []
-    for line in annotated_lines:
+    for line in annotated_lines if isinstance(annotated_lines, list) else []:
+        if not isinstance(line, dict):
+            continue
         if source_filter and line.get("source") != source_filter:
             continue
         if line.get("source") == "archive":
             continue
         text = line.get("text", "")
-        if not text or not text.strip():  # 跳过空文本
+        if not isinstance(text, str) or not text.strip():  # 跳过空文本/非字符串
             continue
-        result.append({"label": line.get("source_detail", ""), "text": text})
+        label = line.get("source_detail", "")
+        result.append({"label": label if isinstance(label, str) else "", "text": text})
     return result
 
 
@@ -1082,55 +1085,68 @@ def generate_contextual_fingerprint(context: dict) -> dict:
     """
     语境化指纹分析：在全局指纹基础上，按场景/对象/时期分片分析
     """
-    lines = context.get("annotated_lines", [])
-    operator_name = context.get("character", "unknown")
+    if not isinstance(context, dict):
+        context = {}
+    raw_lines = context.get("annotated_lines", [])
+    lines = [ln for ln in raw_lines if isinstance(ln, dict)] if isinstance(raw_lines, list) else []
+    operator_name = str(context.get("character") or "unknown")
 
     # 全局指纹
     all_dialogues = _lines_to_dialogues(lines)
     global_fp = generate_fingerprint(all_dialogues, operator_name)
 
-    result = {
+    slices_map: dict = {}
+    result: dict[str, Any] = {
         "operator": operator_name,
         "mode": "contextual",
         "global": global_fp,
-        "slices": {},
+        "slices": slices_map,
         "shifts": {},
     }
+
+    def _ctx_of(line: dict) -> dict:
+        c = line.get("context")
+        return c if isinstance(c, dict) else {}
+
+    def _clean_key(val: object) -> str:
+        return val.strip() if isinstance(val, str) and val.strip() else "unknown"
 
     # ── 按场景分片 ──
     by_situation: dict[str, list[dict]] = {}
     for line in lines:
         if line.get("source") == "archive":
             continue
-        sit = line.get("context", {}).get("situation_type", "unknown")
+        sit = _clean_key(_ctx_of(line).get("situation_type", "unknown"))
         by_situation.setdefault(sit, []).append(line)
 
     for sit, sit_lines in by_situation.items():
         if len(sit_lines) < 2:
             continue
         dialogues = _lines_to_dialogues(sit_lines)
-        result["slices"][f"situation:{sit}"] = generate_fingerprint(dialogues, operator_name)
+        if dialogues:
+            slices_map[f"situation:{sit}"] = generate_fingerprint(dialogues, operator_name)
 
     # ── 按对话对象分片 ──
     by_interlocutor: dict[str, list[dict]] = {}
     for line in lines:
         if line.get("source") == "archive":
             continue
-        person = line.get("context", {}).get("interlocutor") or "unknown"
+        person = _clean_key(_ctx_of(line).get("interlocutor") or "unknown")
         by_interlocutor.setdefault(person, []).append(line)
 
     for person, person_lines in by_interlocutor.items():
         if len(person_lines) < 2:
             continue
         dialogues = _lines_to_dialogues(person_lines)
-        result["slices"][f"interlocutor:{person}"] = generate_fingerprint(dialogues, operator_name)
+        if dialogues:
+            slices_map[f"interlocutor:{person}"] = generate_fingerprint(dialogues, operator_name)
 
     # ── 按时期分片 ──
     by_phase: dict[str, list[dict]] = {}
     for line in lines:
         if line.get("source") == "archive":
             continue
-        phase = line.get("context", {}).get("phase", "unknown")
+        phase = _clean_key(_ctx_of(line).get("phase", "unknown"))
         if phase == "unknown":
             continue
         by_phase.setdefault(phase, []).append(line)
@@ -1139,10 +1155,10 @@ def generate_contextual_fingerprint(context: dict) -> dict:
         if len(phase_lines) < 2:
             continue
         dialogues = _lines_to_dialogues(phase_lines)
-        result["slices"][f"phase:{phase}"] = generate_fingerprint(dialogues, operator_name)
+        slices_map[f"phase:{phase}"] = generate_fingerprint(dialogues, operator_name)
 
     # ── 计算分片偏移（shifts） ──
-    result["shifts"] = compute_shifts(global_fp, result["slices"])
+    result["shifts"] = compute_shifts(global_fp, slices_map)
 
     return result
 
@@ -1292,6 +1308,13 @@ def main():
     if args.context_json:
         # 语境化模式
         context = cli.load_input_json(args.context_json)
+        raw_lines = context.get("annotated_lines")
+        if not isinstance(raw_lines, list):
+            cli.fail_usage("context.json 的 annotated_lines 字段缺失或不是数组")
+        probe_lines = [ln for ln in raw_lines if isinstance(ln, dict)]
+        if not _lines_to_dialogues(probe_lines):
+            cli.safe_print("错误：context.json 中没有任何非档案对话文本，拒绝生成空指纹报告", file=sys.stderr)
+            sys.exit(cli.EXIT_FAILURE)
         report = generate_contextual_fingerprint(context)
     else:
         # 传统模式

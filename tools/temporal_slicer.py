@@ -46,17 +46,19 @@ def build_slices(context: dict) -> dict[str, list[dict]]:
     不是这条台词自身的证据。把它们放进时间线切片，会让 W 的 38 条语音
     全部落进同一个时期，切片对比变成「自己和自己比」。
     """
-    lines = context.get("annotated_lines", [])
+    raw_lines = context.get("annotated_lines", []) if isinstance(context, dict) else []
     slices: dict[str, list[dict]] = {}
 
-    for line in lines:
-        if line.get("source") == "archive":
+    for line in raw_lines if isinstance(raw_lines, list) else []:
+        if not isinstance(line, dict) or line.get("source") == "archive":
             continue
-        ctx = line.get("context", {})
+        ctx = line.get("context")
+        if not isinstance(ctx, dict):
+            ctx = {}
         if ctx.get("phase_scope", "line") != "line":
             continue
         phase = ctx.get("phase", "unknown")
-        if phase == "unknown":
+        if not isinstance(phase, str) or not phase or phase == "unknown":
             continue
         slices.setdefault(phase, []).append(line)
 
@@ -73,7 +75,13 @@ def compute_slice_metrics(lines: list[dict]) -> dict:
     if not lines:
         return {"line_count": 0}
 
-    texts = [line.get("text", "") for line in lines]
+    valid_lines = [ln for ln in lines if isinstance(ln, dict)]
+    if not valid_lines:
+        return {"line_count": 0}
+    texts: list[str] = []
+    for ln in valid_lines:
+        t = ln.get("text")
+        texts.append(t if isinstance(t, str) else "")
     total = len(texts)
 
     # 句式长度（使用共享分句函数）
@@ -105,9 +113,16 @@ def compute_slice_metrics(lines: list[dict]) -> dict:
 
     # 话语行为分布
     speech_act_dist: dict[str, int] = {}
-    for line in lines:
-        for act in line.get("speech_acts", []):
+    for line in valid_lines:
+        acts = line.get("speech_acts", [])
+        if not isinstance(acts, list):
+            continue
+        for act in acts:
+            if not isinstance(act, dict):
+                continue
             act_type = act.get("type", "unknown")
+            if not isinstance(act_type, str) or not act_type:
+                act_type = "unknown"
             speech_act_dist[act_type] = speech_act_dist.get(act_type, 0) + 1
 
     # 自称频率
@@ -117,9 +132,13 @@ def compute_slice_metrics(lines: list[dict]) -> dict:
 
     # 对话对象分布
     interlocutor_dist: dict[str, int] = {}
-    for line in lines:
-        person = line.get("context", {}).get("interlocutor") or "unknown"
-        interlocutor_dist[person] = interlocutor_dist.get(person, 0) + 1
+    for line in valid_lines:
+        ctx = line.get("context")
+        if not isinstance(ctx, dict):
+            ctx = {}
+        person = ctx.get("interlocutor")
+        person_key = person if isinstance(person, str) and person else "unknown"
+        interlocutor_dist[person_key] = interlocutor_dist.get(person_key, 0) + 1
 
     return {
         "line_count": total,
@@ -264,8 +283,12 @@ def compare_metrics(
         )
 
     # 话语行为分布偏移（遍历顺序固定为 type 字典序，避免 set 迭代顺序随 PYTHONHASHSEED 波动）
-    b_acts = baseline.get("speech_act_distribution", {})
-    c_acts = comparison.get("speech_act_distribution", {})
+    b_raw = baseline.get("speech_act_distribution")
+    c_raw = comparison.get("speech_act_distribution")
+    b_acts: dict = b_raw if isinstance(b_raw, dict) else {}
+    c_acts: dict = c_raw if isinstance(c_raw, dict) else {}
+    b_acts = {k: v for k, v in b_acts.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    c_acts = {k: v for k, v in c_acts.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     b_total = sum(b_acts.values()) or 1
     c_total = sum(c_acts.values()) or 1
 
@@ -599,7 +622,13 @@ def _low_confidence_ratio(lines: list[dict]) -> float:
     """切片内时期置信度为 low/unknown 的行占比（无该字段时视为可信）。"""
     if not lines:
         return 0.0
-    low = sum(1 for line in lines if str(line.get("context", {}).get("phase_confidence", "high")) in ("low", "unknown"))
+    low = 0
+    for line in lines:
+        ctx = line.get("context") if isinstance(line, dict) else None
+        if not isinstance(ctx, dict):
+            ctx = {}
+        if str(ctx.get("phase_confidence", "high")) in ("low", "unknown"):
+            low += 1
     return round(low / len(lines), 3)
 
 
@@ -701,8 +730,11 @@ def generate_temporal_rules(
         phase_lines = slices.get(phase, [])
         by_person: dict[str, list[dict]] = {}
         for line in phase_lines:
-            person = line.get("context", {}).get("interlocutor") or "unknown"
-            if person != "unknown":
+            ctx = line.get("context") if isinstance(line, dict) else None
+            if not isinstance(ctx, dict):
+                ctx = {}
+            person = ctx.get("interlocutor")
+            if isinstance(person, str) and person and person != "unknown":
                 by_person.setdefault(person, []).append(line)
 
         if len(by_person) >= 2:
@@ -764,7 +796,8 @@ def main():
 
     # 构建切片
     slices = build_slices(context)
-    timeline = context.get("timeline", [])
+    raw_timeline = context.get("timeline")
+    timeline = raw_timeline if isinstance(raw_timeline, list) else []
 
     # 计算各切片指标
     slice_metrics = {}
@@ -788,10 +821,12 @@ def main():
 
     # 结论粒度统计：说明「为什么切片这么少」
     scope_counts: dict[str, int] = {}
-    for line in context.get("annotated_lines", []):
-        if line.get("source") == "archive":
+    raw_ann = context.get("annotated_lines", [])
+    for line in raw_ann if isinstance(raw_ann, list) else []:
+        if not isinstance(line, dict) or line.get("source") == "archive":
             continue
-        scope = str(line.get("context", {}).get("phase_scope", "line"))
+        ctx = line.get("context") if isinstance(line.get("context"), dict) else {}
+        scope = str(ctx.get("phase_scope", "line"))
         scope_counts[scope] = scope_counts.get(scope, 0) + 1
     corpus_only = scope_counts.get("corpus", 0) + scope_counts.get("prior", 0)
     note = ""
@@ -824,7 +859,9 @@ def main():
     if args.output:
         atomic_write_json(args.output, result)
 
-    print(
+    import cli
+
+    cli.safe_print(
         json.dumps(
             {
                 "success": True,

@@ -1,10 +1,11 @@
 ---
 name: create-operator
 description: "Distill an Arknights operator into an AI Skill. Generate Knowledge + Persona with 5-layer structure, evolution support. | 将明日方舟角色蒸馏成AI Skill，生成知识库+5层人格，支持持续进化。"
-argument-hint: "[operator-name-or-slug]"
-version: "3.8.1"
-user-invocable: true
 allowed-tools: Read, Write, Edit, Bash
+metadata:
+  version: "3.8.2"
+  argument-hint: "[operator-name-or-slug]"
+  user-invocable: "true"
 ---
 
 > **Language / 语言**: 本 Skill 支持中英文。根据用户第一条消息的语言，全程使用同一语言回复。
@@ -65,9 +66,9 @@ allowed-tools: Read, Write, Edit, Bash
 | `fingerprint.json` | `dialogue_fingerprint.py` | 8 维语言指纹 |
 | `speech_act_profile.json` | `speech_act_analyzer.py` | 话语行为画像 |
 | `temporal_slices.json` | `temporal_slicer.py` | 时序切片与演变规则 |
-| `relationship_graph.json` | `relationship_graph.py` | 关系图谱 |
-| `validation.json` | `persona_validator.py` | Persona 一致性报告 |
-| `persona_validation.json` | `canon_checker.py` | 设定交叉验证报告 |
+| `relationship_graph.json` | `relationship_graph.py` | 自包含关系图谱报告（内嵌 `annotated_relations` 与 `global_graph`，并回写 `context.json`） |
+| `validation.json` | `canon_checker.py` | 设定交叉验证报告 |
+| `persona_validation.json` | `persona_validator.py` | Persona 一致性报告 |
 | `meta.json` / `SKILL.md` | `skill_writer.py` | 元数据（字段级 merge）与入口文件 |
 
 **退出码**：`0` 成功；`1` 运行期失败；`2` 用法/前置错误（含资产自检失败、`confirm_required`）。
@@ -98,8 +99,8 @@ allowed-tools: Read, Write, Edit, Bash
 - 支持**语境化模式**（`--context-json`）：按时期分片提取关系，计算跨时期关系演变轨迹（trajectories），结果回写 context.json 的 annotated_relations
 
 #### speech_act_analyzer.py — 话语行为分析器
-从角色对话中分类话语行为（邀请/回避/质问/承诺/宽慰/克制/存在确认等）：
-- 基于规则的话语行为分类（7 种核心类型）
+从角色对话中分类话语行为（邀请/请求、回避/转移、提问/反问、承诺/表态、宽慰/安抚等）：
+- 基于规则的话语行为分类（9 种类型：邀请/请求、回避/转移、提问/反问、承诺/表态、宽慰/安抚、克制/隐忍、存在表达、命令/指令、威胁/挑衅）
 - **上下文感知分类**：考虑前后文调整分类置信度（如质问后的省略号更可能是回避）
 - **行为链检测**：识别角色的典型行为序列（如 question→evade→comfort 接纳仪式）
 - 按场景/对象/时期的行为分布统计

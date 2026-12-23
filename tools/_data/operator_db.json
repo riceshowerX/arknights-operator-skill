@@ -31,7 +31,7 @@
       "faction": "罗德岛"
     },
     "W": {
-      "en": "Wiš'adel",
+      "en": "W",
       "race": "萨卡兹",
       "faction": "罗德岛"
     },
@@ -131,13 +131,8 @@
       "faction": "罗德岛"
     },
     "迷迭香": {
-      "en": "Rosa",
-      "race": "斐迪亚",
-      "faction": "罗德岛"
-    },
-    "Logos": {
-      "en": "Logos",
-      "race": "萨卡兹",
+      "en": "Rosmontis",
+      "race": "菲林",
       "faction": "罗德岛"
     },
     "赦罪师": {
@@ -159,6 +154,16 @@
       "en": "Blaze",
       "race": "萨卡兹",
       "faction": "罗德岛"
+    },
+    "逻各斯": {
+      "en": "Logos",
+      "race": "萨卡兹",
+      "faction": "罗德岛"
+    },
+    "早露": {
+      "en": "Poca",
+      "race": "乌萨斯",
+      "faction": "罗德岛"
     }
   },
   "aliases": {
@@ -168,7 +173,7 @@
     "Doctor": "博士",
     "Kal'tsit": "凯尔希",
     "Closure": "可露希尔",
-    "Wiš'adel": "W",
+    "Wiš'adel": "维什戴尔",
     "W": "W",
     "维什戴尔": "维什戴尔",
     "Talulah": "塔露拉",
@@ -187,8 +192,8 @@
     "Hoederer": "赫德雷",
     "Ines": "伊内丝",
     "Scout": "罗德岛精英干员Scout",
-    "Rosa": "迷迭香",
-    "Logos": "Logos",
+    "Rosa": "早露",
+    "Logos": "逻各斯",
     "Mephisto": "梅菲斯特",
     "Faust": "浮士德",
     "Hoshiguma": "星熊",
@@ -203,6 +208,9 @@
     "老女人": "凯尔希",
     "凯太后": "凯尔希",
     "赫总": "赫德雷",
-    "伊内丝小姐": "伊内丝"
+    "伊内丝小姐": "伊内丝",
+    "Poca": "早露",
+    "Роса": "早露",
+    "Rosmontis": "迷迭香"
   }
 }

@@ -27,7 +27,7 @@ v3.6.0 之前的三个 P0 缺陷全部源于**契约漂移**——同一个文�
 | `context.json` | `context_annotator` | 4 个分析工具、`data_injector` | annotate | 语境化数据模型；每行的 `context` 含 `phase` / `phase_source` / `phase_confidence`（v3.7.0），`relationship_graph` 会把 `annotated_relations` **回写**进此文件 |
 | `fingerprint.json` | `dialogue_fingerprint` | `data_injector` | analyze | 8 维语言指纹 |
 | `speech_act_profile.json` | `speech_act_analyzer` | `data_injector` | analyze | 话语行为画像 |
-| `relationship_graph.json` | `relationship_graph` | （报告产物，图本体回写 `context.json`） | analyze | 关系图谱构建报告：`summary`（边数、按类型分布、最强 5 条）、边/节点计数、`inferred_edges` |
+| `relationship_graph.json` | `relationship_graph` | `data_injector`（优先读它，回退 `context.json`） | analyze | 自包含关系图谱报告：内嵌完整 `annotated_relations` 与 `global_graph`（同时兼容回写 `context.json`），含 `summary`、边/节点计数、`inferred_edges` |
 | `temporal_slices.json` | `temporal_slicer` | `data_injector` | analyze | 时序切片与语言演变；`rules_skipped` 说明「为什么没有规则」，`slices[].phase_eligibility` 记录低置信占比 |
 | `validation.json` | `canon_checker` | AI Agent | validate | 多来源设定交叉验证 |
 | `persona_validation.json` | `persona_validator` | AI Agent | validate | 人格一致性评分 |
@@ -48,7 +48,11 @@ v3.6.0 之前的三个 P0 缺陷全部源于**契约漂移**——同一个文�
 | `annotate` | `context.json` |
 | `analyze` | `fingerprint.json` + `speech_act_profile.json` + `temporal_slices.json` + `relationship_graph.json` |
 | `validate` | **空（永不跳过）** |
-| `write` | `meta.json` + `SKILL.md` |
+| `write` | `meta.json` + `SKILL.md` + `knowledge.md` + `persona.md`（均非空） |
+
+`write` 要求四个文件都存在且非空的原因：骨架文件（`meta.json` + `SKILL.md`）由脚本创建，
+而 `knowledge.md` / `persona.md` 由 AI Agent 依据 Prompt 撰写。若只看骨架，`--resume`
+会把「只有骨架、正文缺失」的目录误判为 write 已完成而永远跳过。
 
 `validate` 判据为空的原因：strict 模式下校验可能被合法跳过，用产物判定会误跳。
 这是 v3.6.0 修复 P1-2（`--resume` 永远跳过 analyze）时定下的口径。

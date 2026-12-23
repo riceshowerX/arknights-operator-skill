@@ -69,12 +69,15 @@ LEGACY_ALIASES: Final[dict[str, str]] = {
 #     旧判据会导致 --resume 永远跳过 analyze（P1-2）。
 #   - validate 保持空列表（永不跳过）：strict 模式下校验可能被合法跳过，
 #     用产物判定会误跳；详见 docs/ARTIFACTS.md。
+#   - write 判据除骨架文件（meta.json / SKILL.md）外，还必须存在非空的
+#     knowledge.md 与 persona.md：否则 --resume 会把「只有骨架、未写正文」的目录
+#     误判为 write 已完成而永远跳过重跑。
 STEP_ARTIFACTS: Final[dict[str, list[str]]] = {
     "fetch": [ARTIFACT.OPERATOR_DATA],
     "annotate": [ARTIFACT.CONTEXT],
     "analyze": list(ANALYZE_ARTIFACTS),
     "validate": [],
-    "write": [ARTIFACT.META, ARTIFACT.SKILL_MD],
+    "write": [ARTIFACT.META, ARTIFACT.SKILL_MD, "knowledge.md", "persona.md"],
 }
 
 # ──────────────────────────────────────────────

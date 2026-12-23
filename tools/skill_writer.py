@@ -69,8 +69,10 @@ def _is_placeholder(value) -> bool:
 
 def _merge_profile(default_profile: dict, existing_profile: dict) -> dict:
     """profile 深层 merge：用户填写的有效值不被默认占位值覆盖"""
-    profile = dict(default_profile)
-    for key, value in (existing_profile or {}).items():
+    base = default_profile if isinstance(default_profile, dict) else {}
+    profile = dict(base)
+    items = existing_profile.items() if isinstance(existing_profile, dict) else []
+    for key, value in items:
         if _is_placeholder(value) and not _is_placeholder(profile.get(key)):
             # 已有侧是占位值，保留默认侧的有效值
             continue
@@ -88,6 +90,8 @@ def merge_meta(defaults: dict, existing: dict) -> dict:
     Returns:
         合并后的 meta（新 dict，不修改入参）
     """
+    defaults = defaults if isinstance(defaults, dict) else {}
+    existing = existing if isinstance(existing, dict) else {}
     merged: dict = dict(defaults)
 
     # 1) 用户域：已有则保留
@@ -142,7 +146,7 @@ def list_skills(base_dir: str | None = None) -> dict:
     """
     base_path = _resolve_base_dir(base_dir)
 
-    if not base_path.exists():
+    if not base_path.is_dir():
         return {"success": True, "skills": []}
 
     skills = []
@@ -167,14 +171,16 @@ def list_skills(base_dir: str | None = None) -> dict:
                 print(f"警告：无法读取 {meta_path}", file=sys.stderr)
                 meta = {}
 
+            profile_raw = meta.get("profile")
+            profile: dict = profile_raw if isinstance(profile_raw, dict) else {}
             skills.append(
                 {
                     "name": meta.get("name", skill_dir.name),
                     "slug": meta.get("slug", skill_dir.name),
                     "version": meta.get("version", "unknown"),
-                    "game": meta.get("profile", {}).get("game", "明日方舟"),
-                    "faction": meta.get("profile", {}).get("faction", "unknown"),
-                    "identity": meta.get("profile", {}).get("identity", "unknown"),
+                    "game": profile.get("game", "明日方舟"),
+                    "faction": profile.get("faction", "unknown"),
+                    "identity": profile.get("identity", "unknown"),
                     "created_at": meta.get("created_at", "unknown"),
                     "updated_at": meta.get("updated_at", "unknown"),
                     "path": str(skill_dir),
@@ -213,7 +219,7 @@ def delete_skill(slug: str, base_dir: str | None = None, force: bool = False) ->
     slug = validate_slug(slug)
     skill_dir = _resolve_base_dir(base_dir) / slug
 
-    if not skill_dir.exists():
+    if not skill_dir.is_dir():
         return {"success": False, "error": f"Skill {slug} 不存在"}
 
     # 校验目录结构，记录完整性状态
@@ -266,14 +272,18 @@ def _render_skill_md(slug: str, name: str) -> str:
     Returns:
         完整的 SKILL.md 文本
     """
-    # 双引号包裹的 YAML 值里不能再出现未转义的双引号
-    safe_name = name.replace('"', "'")
+    # JSON 字符串字面量是合法的 YAML 1.2 双引号标量子集：
+    # 能安全转义反斜杠（如 A\B 在 YAML 双引号内会因 \B 触发 ScannerError）、双引号、
+    # 控制字符，同时避免 "on"/"no" 等 slug 被 YAML 1.1 解析成布尔值。
+    flat_name = " ".join(str(name or "").split()).strip()
+    name_field = json.dumps(slug, ensure_ascii=False)
+    desc_field = json.dumps(f"{flat_name} — 明日方舟角色 Skill（Knowledge + 5 层 Persona）", ensure_ascii=False)
     return f"""---
-name: {slug}
-description: "{safe_name} — 明日方舟角色 Skill（Knowledge + 5 层 Persona）"
+name: {name_field}
+description: {desc_field}
 ---
 
-# {name} — Skill
+# {flat_name} — Skill
 
 > 本文件由 arknights-operator-skill 自动生成
 
@@ -326,12 +336,20 @@ def create_default_skill(
         结果字典（含 skill_md 字段说明是否写入/重写）
     """
     slug = validate_slug(slug)
+    flat_name = " ".join(str(name or "").split()).strip()
+    if not flat_name:
+        raise ValueError("角色名称 name 不能为空或纯空白")
+    name = flat_name
     skill_dir = Path(output_dir) if output_dir else _resolve_base_dir(base_dir) / slug
     versions_dir = skill_dir / "versions"
 
     # 创建目录（parents=True：支持 /tmp/a/b/c 这类深层路径）
-    skill_dir.mkdir(parents=True, exist_ok=True)
-    versions_dir.mkdir(parents=True, exist_ok=True)
+    # output_dir 若已是普通文件，mkdir 会抛 FileExistsError —— 转成结构化失败结果而非裸 traceback
+    try:
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        versions_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return {"success": False, "error": f"无法创建 Skill 目录 {skill_dir}：{exc}"}
 
     now = datetime.now().isoformat()
 
@@ -410,27 +428,31 @@ def main():
 
     result: dict = {"success": False, "error": "未知操作"}
 
-    if args.action == "list":
-        result = list_skills(args.base_dir)
-    elif args.action == "delete":
-        if not args.slug:
-            result = {"success": False, "usage_error": True, "error": "需要指定 --slug"}
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            cli.finish(result)
-        result = delete_skill(args.slug, args.base_dir, args.force)
-    elif args.action == "create":
-        if not args.slug or not args.name:
-            result = {"success": False, "usage_error": True, "error": "需要指定 --slug 和 --name"}
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            cli.finish(result)
-        result = create_default_skill(
-            args.slug,
-            args.name,
-            args.name_en,
-            args.base_dir,
-            force_skill_md=args.force_skill_md,
-            output_dir=args.output_dir,
-        )
+    try:
+        if args.action == "list":
+            result = list_skills(args.base_dir)
+        elif args.action == "delete":
+            if not args.slug:
+                result = {"success": False, "usage_error": True, "error": "需要指定 --slug"}
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                cli.finish(result)
+            result = delete_skill(args.slug, args.base_dir, args.force)
+        elif args.action == "create":
+            if not args.slug or not args.name or not args.name.strip():
+                result = {"success": False, "usage_error": True, "error": "需要指定 --slug 和非空 --name"}
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                cli.finish(result)
+            result = create_default_skill(
+                args.slug,
+                args.name,
+                args.name_en,
+                args.base_dir,
+                force_skill_md=args.force_skill_md,
+                output_dir=args.output_dir,
+            )
+    except ValueError as exc:
+        # validate_slug / 名称非法属于用法/前置错误 → 退出码 2，且不抛 traceback
+        result = {"success": False, "usage_error": True, "error": str(exc)}
 
     print(json.dumps(result, ensure_ascii=False, indent=2))
     cli.finish(result)

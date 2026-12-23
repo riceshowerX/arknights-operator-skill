@@ -263,30 +263,55 @@ class TestMetaFieldLevelMerge:
 
 
 class TestSlugDeterminism:
-    """无法拼音化的角色名必须落到「跨进程稳定」的 fallback slug。"""
+    """角色名 slug 必须跨环境（有/无 pypinyin）、跨进程（不同 PYTHONHASHSEED）完全一致。"""
 
     NAME = "阿尔图罗"
-    # 期望值 = "op-" + sha1("阿尔图罗".encode("utf-8")).hexdigest()[:8]
-    EXPECTED = "op-27dfe9cd"
+    EXPECTED = "a-er-tu-luo"
 
-    def test_fallback_slug_matches_hardcoded_sha1(self):
-        """硬编码期望值：实现若回退到内置 hash() 或换算法，本用例立即失败"""
+    def test_slug_is_readable_pinyin_and_matches_hardcoded(self):
+        """常见中文角色名直接产出可读拼音 slug，而不是随环境漂移的 op-hash"""
         assert game_data_parser.to_slug(self.NAME) == self.EXPECTED
 
-    def test_fallback_slug_is_stable_in_process(self):
+    def test_slug_is_stable_in_process(self):
         """同进程多次调用结果一致"""
         results = {game_data_parser.to_slug(self.NAME) for _ in range(5)}
         assert results == {self.EXPECTED}
 
-    def test_fallback_slug_is_stable_across_processes(self):
-        """跨进程（不同 PYTHONHASHSEED）必须一致 —— 只有这个用例能抓到 hash 随机化"""
-        code = (
-            f"import sys; sys.path.insert(0, {str(TOOLS_DIR)!r}); "
-            "import game_data_parser; "
-            f"sys.stdout.write(game_data_parser.to_slug({self.NAME!r}))"
-        )
-        seen = {_run_py(code, seed) for seed in ("0", "1")}
-        assert seen == {self.EXPECTED}, f"跨进程 slug 不一致: {seen}"
+    def test_slug_identical_with_and_without_pypinyin_across_processes(self):
+        """同一组名字在屏蔽/启用 pypinyin、不同 PYTHONHASHSEED 下输出必须逐字节相等"""
+        import json
+        import re
+
+        names = [self.NAME, "W（异格）", "阿米娅(近卫)", "逻各斯", "重岳", "缪尔赛思", "Amiya", "W·Logos"]
+        outputs = set()
+        for block_pypinyin in (False, True):
+            prefix = "import sys; sys.modules['pypinyin'] = None; " if block_pypinyin else ""
+            for seed in ("0", "1"):
+                code = (
+                    f"{prefix}import sys, json; "
+                    f"sys.path.insert(0, {str(TOOLS_DIR)!r}); "
+                    "import game_data_parser; "
+                    f"names = {names!r}; "
+                    "sys.stdout.write(json.dumps([game_data_parser.to_slug(n) for n in names], ensure_ascii=False))"
+                )
+                outputs.add(_run_py(code, seed))
+        assert len(outputs) == 1, f"有/无 pypinyin 或跨进程 slug 不一致: {outputs}"
+        produced = json.loads(next(iter(outputs)))
+        assert produced[0] == self.EXPECTED
+        assert produced[1] == "w-yi-ge"
+        assert produced[2] == "a-mi-ya-jin-wei"
+        assert produced[3] == "luo-ge-si"
+        assert produced[4] == "chong-yue"
+        assert all(re.fullmatch(r"[a-z0-9][-a-z0-9]*", s) for s in produced)
+
+    def test_unmapped_symbols_fallback_stable_sha1(self):
+        """纯符号等无拼音无字母片段输入仍走稳定 sha1 兜底（不依赖 pypinyin）"""
+        import re
+
+        slug1 = game_data_parser.to_slug("※☆")
+        slug2 = game_data_parser.to_slug("※☆")
+        assert slug1 == slug2
+        assert re.fullmatch(r"op-[0-9a-f]{8}", slug1)
 
     def test_source_does_not_use_builtin_hash(self):
         """静态守卫：源码里不得出现 hash(name)（受 PYTHONHASHSEED 影响）"""

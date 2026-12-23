@@ -45,10 +45,12 @@
 import argparse
 import importlib
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,7 +108,19 @@ def run_tool_subprocess(
         logger.info("步骤: %s", description)
         logger.info("=" * 60)
 
-    cmd = [sys.executable, str(TOOLS_DIR / f"{tool_name}.py")] + args
+    # 防路径穿越：tool_name 只允许模块名字符，禁止 ../ 拼接执行任意脚本
+    if not tool_name or not re.fullmatch(r"[A-Za-z0-9_]+", tool_name):
+        logger.error("非法工具模块名（拒绝路径穿越）: %r", tool_name)
+        return False
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
+        logger.error("非法子进程超时时间: %r", timeout)
+        return False
+    script_path = (TOOLS_DIR / f"{tool_name}.py").resolve()
+    if not script_path.is_relative_to(TOOLS_DIR.resolve()) or not script_path.is_file():
+        logger.error("工具脚本不存在或越界: %s", script_path)
+        return False
+
+    cmd = [sys.executable, str(script_path)] + args
     logger.info("执行: %s", " ".join(cmd))
 
     start = time.time()
@@ -132,9 +146,12 @@ def run_tool_subprocess(
     elapsed = time.time() - start
 
     if result.returncode != 0:
-        logger.error("失败 (%.1fs): %s", elapsed, tool_name)
+        logger.error("失败 (%.1fs, exit=%s): %s", elapsed, result.returncode, tool_name)
         if result.stderr:
-            logger.error("stderr:\n%s", result.stderr[:500])
+            logger.error("stderr:\n%s", result.stderr[-2000:])
+        if result.stdout:
+            # 多数工具把结构化错误 JSON 输出到 stdout，非零退出时一并附尾部便于定位
+            logger.error("stdout:\n%s", result.stdout[-2000:])
         return False
 
     logger.info("完成 (%.1fs): %s", elapsed, tool_name)
@@ -169,41 +186,45 @@ def run_tool_function(tool_name: str, args: list[str], description: str = "") ->
         logger.info("步骤: %s", description)
         logger.info("=" * 60)
 
+    if not tool_name or not re.fullmatch(r"[A-Za-z0-9_]+", tool_name):
+        logger.error("非法工具模块名（拒绝任意模块导入）: %r", tool_name)
+        return False
+
     logger.info("调用: %s.main(%s)", tool_name, " ".join(args))
 
     start = time.time()
-    try:
-        module = importlib.import_module(tool_name)
-        if not hasattr(module, "main"):
-            logger.error("模块 %s 没有 main() 函数", tool_name)
+    # 持锁保护 import 与 sys.argv 替换，防止并发 function 调用互相覆盖 sys.argv
+    with _mode_lock:
+        try:
+            module = importlib.import_module(tool_name)
+            if not hasattr(module, "main"):
+                logger.error("模块 %s 没有 main() 函数", tool_name)
+                return False
+
+            old_argv = sys.argv
+            sys.argv = [tool_name] + list(args)
+            try:
+                module.main()
+            finally:
+                sys.argv = old_argv
+
+            elapsed = time.time() - start
+            logger.info("完成 (%.1fs): %s (function mode)", elapsed, tool_name)
+            return True
+
+        except SystemExit as e:
+            elapsed = time.time() - start
+            # sys.exit() / sys.exit(None) / sys.exit(0) 均表示成功退出；非 0 为失败
+            if e.code is None or e.code == 0:
+                logger.info("完成 (%.1fs): %s (function mode, exit 0)", elapsed, tool_name)
+                return True
+            logger.error("失败 (%.1fs): %s (exit code %s)", elapsed, tool_name, e.code)
             return False
 
-        # 临时替换 sys.argv 以复用 CLI 入口
-        old_argv = sys.argv
-        sys.argv = [tool_name] + args
-        try:
-            module.main()
-        finally:
-            sys.argv = old_argv
-
-        elapsed = time.time() - start
-        logger.info("完成 (%.1fs): %s (function mode)", elapsed, tool_name)
-        return True
-
-    except SystemExit as e:
-        elapsed = time.time() - start
-        # argparse 在 --help 或参数错误时调用 sys.exit()
-        # exit code 0 表示正常结束（如 --help），非 0 表示错误
-        if e.code == 0:
-            logger.info("完成 (%.1fs): %s (function mode, exit 0)", elapsed, tool_name)
-            return True
-        logger.error("失败 (%.1fs): %s (exit code %s)", elapsed, tool_name, e.code)
-        return False
-
-    except Exception as e:
-        elapsed = time.time() - start
-        logger.error("失败 (%.1fs): %s — %s: %s", elapsed, tool_name, type(e).__name__, e)
-        return False
+        except Exception as e:
+            elapsed = time.time() - start
+            logger.error("失败 (%.1fs): %s — %s: %s", elapsed, tool_name, type(e).__name__, e)
+            return False
 
 
 # ──────────────────────────────────────────────
@@ -261,8 +282,19 @@ class PipelineConfig:
     tool_timeout: int = DEFAULT_TOOL_TIMEOUT  # 单工具子进程超时（秒）
     semantic: bool = False  # 话语行为语义兜底（默认关闭，精度有限）
     interactive: bool = False  # 标注后逐条人工复核时期（只用行级/语料级低置信行）
+    allow_incomplete: bool = False  # 允许 run_full 在缺 knowledge.md/persona.md 时以「仅骨架」状态返回成功
 
     def __post_init__(self) -> None:
+        self.name = str(self.name or "").strip()
+        if self.mode not in (MODE_SUBPROCESS, MODE_FUNCTION):
+            raise ValueError(f"不支持的执行模式: {self.mode}，可选: {MODE_SUBPROCESS}, {MODE_FUNCTION}")
+        if (
+            not isinstance(self.tool_timeout, (int, float))
+            or isinstance(self.tool_timeout, bool)
+            or self.tool_timeout <= 0
+        ):
+            raise ValueError(f"tool_timeout 必须为正数，收到 {self.tool_timeout!r}")
+
         if not self.slug:
             if self.name:
                 try:
@@ -276,13 +308,12 @@ class PipelineConfig:
                 # 兼容接口（step_analyze/step_validate）只传 output_dir、不传角色名：
                 # 用输出目录末级名作 slug，避免对空名字调用 to_slug("") 触发
                 # 「fallback op-da39a3ee」的错误日志。
-                import re
-
                 candidate = Path(self.output_dir).name.lower() if self.output_dir else ""
                 candidate = re.sub(r"[^a-z0-9-]+", "-", candidate).strip("-")
                 self.slug = candidate or "operator"
 
-        validate_slug(self.slug)
+        # 必须接住 validate_slug 的返回值（内部会 strip），否则 " w " 后续路径拼接仍带空格
+        self.slug = validate_slug(str(self.slug))
 
         if not self.output_dir:
             # 默认输出到项目根的 operators/<slug>（不再依赖 CWD）
@@ -311,34 +342,80 @@ def _operator_identity(output_dir: str) -> tuple[str, str]:
     return str(data.get("name_zh") or data.get("name") or ""), str(data.get("slug") or "")
 
 
-def _step_completed(output_dir: str, step_name: str, slug: str = "") -> bool:
-    """检查步骤的中间产物是否已存在（用于 --resume）
+def _is_valid_dict_artifact(path: Path) -> bool:
+    """文件存在、非空且解析为非空 JSON dict（损坏 JSON、null、[]、{} 一律判未完成）"""
+    try:
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+    except OSError:
+        return False
+    data = load_json_safe(path)
+    return isinstance(data, dict) and bool(data)
 
-    产物齐全还不够：annotate 的 context.json 必须与本次 slug 一致，
-    否则残留的他人档案会被当成「已完成」直接跳过。
+
+def _step_completed(output_dir: str, step_name: str, slug: str = "") -> bool:
+    """检查步骤的中间产物是否已完成且有效（用于 --resume）
+
+    不只看文件大小：JSON 产物必须能解析为非空 dict；
+    annotate 还要求 context.json 含 annotated_lines、slug 与本次一致，
+    且不早于本次输入（operator_data.json / story_data.json）的修改时间。
 
     Args:
         output_dir: 输出目录
         step_name: 步骤名
-        slug: 本次任务的 slug；给出时校验 context.json 的归属
+        slug: 本次任务的 slug；给出时校验产物归属
     """
     artifacts = _STEP_ARTIFACTS.get(step_name, [])
     if not artifacts:
         return False
-    if not all((Path(output_dir) / f).exists() and (Path(output_dir) / f).stat().st_size > 0 for f in artifacts):
-        return False
-    if step_name == "annotate" and slug:
-        context = load_json_safe(Path(output_dir) / ARTIFACT.CONTEXT)
-        if isinstance(context, dict):
-            context_slug = str(context.get("slug") or "")
-            if context_slug and context_slug != slug:
-                logger.warning(
-                    "context.json 属于 %s（slug=%s），与本次 %s 不一致，--resume 不跳过 annotate",
-                    context.get("character", "?"),
-                    context_slug,
-                    slug,
-                )
+
+    out = Path(output_dir)
+    for name in artifacts:
+        p = out / name
+        if not p.is_file():
+            return False
+        if name.endswith(".json") and not _is_valid_dict_artifact(p):
+            logger.warning("%s 不是有效的非空 JSON 对象，--resume 不跳过 %s", p, step_name)
+            return False
+        try:
+            if p.stat().st_size == 0:
                 return False
+        except OSError:
+            return False
+
+    if step_name == "fetch":
+        op = load_json_safe(out / ARTIFACT.OPERATOR_DATA)
+        if not isinstance(op, dict) or op.get("error"):
+            return False
+        if slug and op.get("slug") and str(op.get("slug")) != slug:
+            logger.warning("operator_data.json slug=%s 与本次 %s 不一致，--resume 重跑 fetch", op.get("slug"), slug)
+            return False
+
+    if step_name == "annotate":
+        ctx_path = out / ARTIFACT.CONTEXT
+        context = load_json_safe(ctx_path)
+        if not isinstance(context, dict) or not isinstance(context.get("annotated_lines"), list):
+            return False
+        context_slug = str(context.get("slug") or "")
+        if slug and context_slug and context_slug != slug:
+            logger.warning(
+                "context.json 属于 %s（slug=%s），与本次 %s 不一致，--resume 不跳过 annotate",
+                context.get("character", "?"),
+                context_slug,
+                slug,
+            )
+            return False
+        # 新鲜度：context.json 若早于重新抓取的原始数据，说明是旧上下文，应重新标注
+        try:
+            ctx_mtime = ctx_path.stat().st_mtime
+            for up_name in (ARTIFACT.OPERATOR_DATA, ARTIFACT.STORY):
+                up = out / up_name
+                if up.is_file() and up.stat().st_mtime > ctx_mtime + 1.0:
+                    logger.warning("%s 晚于 context.json 修改时间，--resume 不跳过 annotate", up_name)
+                    return False
+        except OSError:
+            return False
+
     return True
 
 
@@ -354,6 +431,7 @@ class PipelineRunner:
 
     def __init__(self, config: PipelineConfig) -> None:
         self.config = config
+        self.missing_deliverables: list[str] = []
         self._set_mode(config.mode)
 
     def _set_mode(self, mode: str) -> None:
@@ -368,8 +446,30 @@ class PipelineRunner:
         global _current_mode, _current_timeout
         if mode not in (MODE_SUBPROCESS, MODE_FUNCTION):
             raise ValueError(f"不支持的执行模式: {mode}，可选: {MODE_SUBPROCESS}, {MODE_FUNCTION}")
-        _current_mode = mode
-        _current_timeout = self.config.tool_timeout
+        with _mode_lock:
+            _current_mode = mode
+            _current_timeout = self.config.tool_timeout
+
+    @contextmanager
+    def _offline_scope(self):
+        """skip_fetch=True 期间在当前进程临时启用离线短路，退出后恢复原环境变量
+
+        既覆盖 function 模式下的同进程辅助查询（如 PRTS 分类/时期推断），
+        也通过子进程继承环境变量覆盖 subprocess 模式；不会像旧 main() 那样
+        永久污染整个进程的环境变量（也不会误改外部直接调用 API 时的环境）。
+        """
+        if not self.config.skip_fetch:
+            yield
+            return
+        prev = os.environ.get("ARKNIGHTS_OFFLINE")
+        os.environ["ARKNIGHTS_OFFLINE"] = "1"
+        try:
+            yield
+        finally:
+            if prev is None:
+                os.environ.pop("ARKNIGHTS_OFFLINE", None)
+            else:
+                os.environ["ARKNIGHTS_OFFLINE"] = prev
 
     def _run_tool(self, tool_name: str, args: list[str], description: str = "", interactive: bool = False) -> bool:
         """以**本 runner 自己的**模式/超时运行工具。
@@ -415,7 +515,8 @@ class PipelineRunner:
         if fn is None:
             logger.error("未知步骤: %s", step_name)
             return False
-        return fn()
+        with self._offline_scope():
+            return fn()
 
     def run_full(self) -> bool:
         """执行完整管线
@@ -437,16 +538,49 @@ class PipelineRunner:
             logger.info("（dry-run 模式，不执行实际操作）")
             return True
 
-        Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
+        try:
+            Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.error("无法创建输出目录 %s: %s", cfg.output_dir, exc)
+            return False
 
-        step_order = ["fetch", "annotate", "analyze", "validate", "write"]
-        for step_name in step_order:
-            if cfg.resume and _step_completed(cfg.output_dir, step_name, cfg.slug):
-                logger.info("跳过已完成的步骤: %s（--resume）", step_name)
-                continue
-            if not self.run_step(step_name):
-                logger.error("流水线在 '%s' 步骤失败", step_name)
-                return False
+        with self._offline_scope():
+            step_order = ["fetch", "annotate", "analyze", "validate", "write"]
+            for step_name in step_order:
+                # 交互复核模式：即使 --resume 也不跳过 annotate（用户要求当场逐条复核）
+                if (
+                    cfg.resume
+                    and not (step_name == "annotate" and cfg.interactive)
+                    and _step_completed(cfg.output_dir, step_name, cfg.slug)
+                ):
+                    logger.info("跳过已完成的步骤: %s（--resume）", step_name)
+                    continue
+                if not self.run_step(step_name):
+                    logger.error("流水线在 '%s' 步骤失败", step_name)
+                    return False
+
+        if self.missing_deliverables and not cfg.allow_incomplete:
+            missing = "、".join(self.missing_deliverables)
+            logger.error(
+                "流水线未全部完成：缺少 AI 撰写的正文文件（%s）。"
+                "工具链已产出量化数据、验证报告与 Skill 骨架，但不伪造正文。"
+                "请依据 tools/_prompts/knowledge_builder.md 与 tools/_prompts/persona_builder.md "
+                "生成上述文件放入 %s 后重跑 --resume 完成验证（若仅需要骨架，请显式加 --allow-incomplete）",
+                missing,
+                cfg.output_dir,
+            )
+            meta_path = Path(cfg.output_dir) / ARTIFACT.META
+            meta = load_json_safe(meta_path)
+            if isinstance(meta, dict):
+                meta["delivery_status"] = "pending_ai_draft"
+                meta["missing_deliverables"] = list(self.missing_deliverables)
+                try:
+                    from shared_utils import atomic_write_json
+
+                    atomic_write_json(meta_path, meta)
+                except OSError as exc:
+                    logger.warning("写入 meta.json delivery_status 失败: %s", exc)
+            return False
 
         logger.info("流水线完成！输出目录: %s", cfg.output_dir)
         return True
@@ -470,6 +604,24 @@ class PipelineRunner:
             ["--source", "prts", "--name", cfg.name, "--output", operator_json],
             f"获取 {cfg.name} 的 PRTS 数据",
         ):
+            return False
+
+        # 防线：子进程/函数退出码为 0 但文件未更新或写入的是 error dict 时也不得继续
+        op_data = load_json_safe(Path(operator_json))
+        if not isinstance(op_data, dict) or op_data.get("error"):
+            logger.error(
+                "%s 内容无效（%s），fetch 视为失败，终止后续步骤",
+                ARTIFACT.OPERATOR_DATA,
+                op_data.get("error") if isinstance(op_data, dict) else "非 JSON 对象或文件不存在",
+            )
+            return False
+        if op_data.get("slug") and str(op_data.get("slug")) != cfg.slug:
+            logger.error(
+                "抓取后 %s 的 slug=%s 与任务 slug=%s 不一致，拒绝继续（目录残留他人数据）",
+                ARTIFACT.OPERATOR_DATA,
+                op_data.get("slug"),
+                cfg.slug,
+            )
             return False
 
         # 1b. 提取剧情对话
@@ -508,13 +660,19 @@ class PipelineRunner:
         knowledge_md = str(Path(cfg.output_dir) / "knowledge.md")
         context_json = str(Path(cfg.output_dir) / ARTIFACT.CONTEXT)
 
-        if not Path(operator_json).exists():
-            msg = f"{ARTIFACT.OPERATOR_DATA} 不存在，跳过语境标注"
-            if cfg.strict:
-                logger.error(msg + "（--strict 模式：视为失败）")
-                return False
-            logger.warning(msg)
-            return True
+        if not Path(operator_json).is_file():
+            # 核心前置数据缺失：无论是否 strict 都失败，否则 annotate 跳过 → analyze 跳过 → 写空壳 Skill 报成功
+            logger.error("%s 不存在，无法执行语境标注（核心前置数据缺失）", operator_json)
+            return False
+
+        op_obj = load_json_safe(Path(operator_json))
+        if not isinstance(op_obj, dict) or op_obj.get("error"):
+            logger.error(
+                "%s 不是有效的 JSON 对象或包含 error（%s），拒绝继续标注",
+                operator_json,
+                op_obj.get("error") if isinstance(op_obj, dict) else "损坏",
+            )
+            return False
 
         # 身份校验：目录里的原始数据必须是本次角色，否则整份档案会张冠李戴
         data_name, data_slug = _operator_identity(cfg.output_dir)
@@ -583,13 +741,10 @@ class PipelineRunner:
         cfg = self.config
         context_json = str(Path(cfg.output_dir) / ARTIFACT.CONTEXT)
 
-        if not Path(context_json).exists():
-            msg = "context.json 不存在，跳过分析步骤"
-            if cfg.strict:
-                logger.error(msg + "（--strict 模式：视为失败）")
-                return False
-            logger.warning(msg)
-            return True
+        context_obj = load_json_safe(Path(context_json))
+        if not isinstance(context_obj, dict):
+            logger.error("context.json 不存在或不是有效 JSON 对象，无法执行分析（核心前置数据缺失）: %s", context_json)
+            return False
 
         failed_tools: list[str] = []
         for tool_name, output_args, artifact_name in ANALYZE_TOOLS:
@@ -605,16 +760,20 @@ class PipelineRunner:
                 failed_tools.append(tool_name)
                 continue
 
-            # 产物存在性 + 非空校验（信号：工具退出码为 0 但什么都没写）
-            if not out_path.exists() or out_path.stat().st_size == 0:
-                logger.error("%s 产物缺失或为空: %s", desc, out_path)
+            # 产物存在性 + 非空 JSON dict 校验（信号：工具退出码为 0 但写入了 null / 空壳）
+            out_data = load_json_safe(out_path)
+            if not isinstance(out_data, dict) or not out_data or out_data.get("error"):
+                logger.error("%s 产物缺失、为空或非有效 JSON 对象: %s", desc, out_path)
                 failed_tools.append(tool_name)
 
         if failed_tools:
             if cfg.strict:
                 logger.error("以下分析工具失败（--strict 模式：视为失败）: %s", failed_tools)
                 return False
-            logger.warning("以下分析工具未产出有效结果: %s", failed_tools)
+            if len(failed_tools) == len(ANALYZE_TOOLS):
+                logger.error("全部 %d 个分析工具均失败，不能视为 analyze 成功", len(failed_tools))
+                return False
+            logger.warning("以下分析工具未产出有效结果（非严格模式降级继续）: %s", failed_tools)
 
         return True
 
@@ -632,47 +791,81 @@ class PipelineRunner:
         results: list[tuple[str, bool]] = []
 
         # canon_checker: 使用 --sources 交叉验证 knowledge.md 和 persona.md
-        sources = [p for p in [knowledge_md, persona_md] if Path(p).exists()]
+        sources = [p for p in [knowledge_md, persona_md] if Path(p).is_file()]
+        validation_path = Path(cfg.output_dir) / ARTIFACT.VALIDATION
         if sources:
-            results.append(
-                (
-                    "canon_checker",
-                    self._run_tool(
-                        "canon_checker",
-                        ["--sources"]
-                        + sources
-                        + [
-                            "--output",
-                            str(Path(cfg.output_dir) / ARTIFACT.VALIDATION),
-                        ],
-                        "设定一致性校验",
-                    ),
-                )
-            )
+            canon_args = ["--sources"] + sources + ["--output", str(validation_path)]
+            if cfg.strict:
+                canon_args.append("--strict")
+            canon_ok = self._run_tool("canon_checker", canon_args, "设定一致性校验")
+            if cfg.strict and validation_path.is_file():
+                report = load_json_safe(validation_path)
+                if not isinstance(report, dict):
+                    canon_ok = False
+                else:
+                    summary_raw = report.get("summary")
+                    summary: dict = summary_raw if isinstance(summary_raw, dict) else {}
+                    conf_n = int(summary.get("conflicted", 0) or 0)
+                    mis_n = (
+                        len(report.get("misconception_warnings") or [])
+                        if isinstance(report.get("misconception_warnings"), list)
+                        else int(summary.get("misconception_warnings", 0) or 0)
+                    )
+                    gen_n = (
+                        len(report.get("generic_pattern_warnings") or [])
+                        if isinstance(report.get("generic_pattern_warnings"), list)
+                        else int(summary.get("generic_warnings", 0) or 0)
+                    )
+                    if conf_n > 0 or mis_n > 0 or gen_n > 0:
+                        logger.error(
+                            "canon_checker 报告存在设定冲突或误区警告（conflicted=%d, misconception=%d, generic=%d）",
+                            conf_n,
+                            mis_n,
+                            gen_n,
+                        )
+                        canon_ok = False
+            results.append(("canon_checker", canon_ok))
 
         # persona_validator: 使用 --persona + --context-json
-        if Path(persona_md).exists() and Path(context_json).exists():
-            results.append(
-                (
-                    "persona_validator",
-                    self._run_tool(
-                        "persona_validator",
-                        [
-                            "--persona",
-                            persona_md,
-                            "--context-json",
-                            context_json,
-                            "--output",
-                            str(Path(cfg.output_dir) / ARTIFACT.PERSONA_VALIDATION),
-                        ],
-                        "Persona 一致性验证",
-                    ),
-                )
-            )
+        if Path(persona_md).is_file() and Path(context_json).is_file():
+            pv_args = [
+                "--persona",
+                persona_md,
+                "--context-json",
+                context_json,
+                "--output",
+                str(Path(cfg.output_dir) / ARTIFACT.PERSONA_VALIDATION),
+            ]
+            if cfg.strict:
+                pv_args.append("--strict")
+            pv_ok = self._run_tool("persona_validator", pv_args, "Persona 一致性验证")
+            pv_report_path = Path(cfg.output_dir) / ARTIFACT.PERSONA_VALIDATION
+            if pv_report_path.is_file():
+                pv_report = load_json_safe(pv_report_path)
+                if not isinstance(pv_report, dict) or pv_report.get("error"):
+                    logger.error("persona_validation.json 缺失有效分数或包含 error（非严格模式记录为校验未通过）")
+                    pv_ok = False
+                else:
+                    try:
+                        pv_score = float(pv_report.get("overall_score", pv_report.get("score", 0)) or 0)
+                    except (TypeError, ValueError):
+                        pv_score = 0.0
+                    if pv_score < 60.0:
+                        if cfg.strict:
+                            logger.error("Persona 一致性总分 %.1f < 60（D 级），严格模式判失败", pv_score)
+                            pv_ok = False
+                        else:
+                            logger.warning("Persona 一致性总分 %.1f 偏低（<60），请注意人工复核", pv_score)
+            results.append(("persona_validator", pv_ok))
 
         failed = [name for name, ok in results if not ok]
-        if not results:
-            msg = "没有可验证的源文件（knowledge.md / persona.md 均不存在），校验步骤未执行"
+        if not results or (cfg.strict and len(results) < 2):
+            msg = (
+                "严格模式要求 knowledge.md/persona.md 交叉校验与 persona_validator 校验均完整执行，"
+                "但当前源文件或 context.json 不完整"
+                if cfg.strict and results
+                else "没有可验证的源文件（knowledge.md / persona.md 均不存在），校验步骤未执行"
+            )
             if cfg.strict:
                 logger.error(msg + "（--strict 模式：视为失败）")
                 return False
@@ -688,11 +881,12 @@ class PipelineRunner:
         return True
 
     def step_write(self) -> bool:
-        """步骤 4: 写入 Skill 文件
+        """步骤 4: 写入 Skill 骨架文件
 
-        注意: skill_writer 的 --action create 会创建默认模板文件。
-        实际的 knowledge.md 和 persona.md 内容由 AI Agent 根据 Prompt 生成，
-        此步骤仅确保目录结构和 meta.json 存在。
+        skill_writer 的 ``--action create`` 只创建默认 meta.json、SKILL.md 模板与目录结构。
+        实际的 knowledge.md 和 persona.md 内容由 AI Agent 根据 Prompt 生成（本工具不伪造正文），
+        缺失的正文会记录到 ``self.missing_deliverables``，由 :meth:`run_full` 在收尾时判定
+        完整流水线是否完成（除非显式配置 ``allow_incomplete=True``）。
         """
         cfg = self.config
         # 写入名以 context.json 的 character 为准：--name 只是任务标签，
@@ -704,6 +898,21 @@ class PipelineRunner:
             if context_name and context_name != name:
                 logger.warning("写入名以 context.json 为准：%s（--name 传入 %s）", context_name, name)
                 name = context_name
+        pending_files: list[str] = []
+        for fn in ("knowledge.md", "persona.md"):
+            p = Path(cfg.output_dir) / fn
+            try:
+                if not p.is_file() or p.stat().st_size == 0:
+                    pending_files.append(fn)
+            except OSError:
+                pending_files.append(fn)
+        self.missing_deliverables = pending_files
+        if pending_files:
+            logger.warning(
+                "待补正文：%s 尚未生成或为 0 字节（write 步骤只建立目录骨架、meta.json 与 SKILL.md 模板，"
+                "正文需由 AI Agent 依据量化产物生成后补入）",
+                "、".join(pending_files),
+            )
         return self._run_tool(
             "skill_writer",
             [
@@ -837,6 +1046,12 @@ def main():
         "无源文件可验证、分析工具失败）视为失败，用于 CI 和自动化场景暴露隐藏问题",
     )
     parser.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="允许 full 流水线在 knowledge.md / persona.md 尚未由 AI 生成时仅以骨架状态结束并返回成功"
+        "（默认缺少正文视为未完成、返回非 0 退出码）",
+    )
+    parser.add_argument(
         "--discover",
         help="自动发现剧情页面的前缀（如 DM、BB、SV），自动搜索所有匹配页面",
     )
@@ -849,11 +1064,10 @@ def main():
 
     args = parser.parse_args()
 
-    # --skip-fetch 表示「不联网」，后续任何会发请求的辅助查询（如 PRTS 分类）
-    # 都直接短路，避免离线环境下每步卡 30s×5 次重试
+    # --skip-fetch 的离线短路已收敛到 PipelineRunner._offline_scope（执行期间生效、结束恢复），
+    # 避免在进程环境变量里永久留下 ARKNIGHTS_OFFLINE=1 影响外部调用方后续任务
     if args.skip_fetch:
-        os.environ["ARKNIGHTS_OFFLINE"] = "1"
-        logger.info("--skip-fetch：已开启离线模式（ARKNIGHTS_OFFLINE=1）")
+        logger.info("--skip-fetch：运行期间启用离线模式（ARKNIGHTS_OFFLINE=1）")
 
     try:
         cfg = PipelineConfig(
@@ -869,10 +1083,10 @@ def main():
             strict=args.strict,
             semantic=args.semantic,
             interactive=args.interactive,
+            allow_incomplete=args.allow_incomplete,
         )
     except ValueError as e:
-        logger.error("配置验证失败: %s", e)
-        sys.exit(1)
+        cli.fail_usage(f"配置验证失败: {e}")
 
     runner = PipelineRunner(cfg)
 

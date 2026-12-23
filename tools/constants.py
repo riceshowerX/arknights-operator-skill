@@ -24,9 +24,9 @@ import re
 #
 #   early        无更细线索的早期（卡兹戴尔战乱前 / 章节映射缺失时的兜底）
 #   babel        巴别塔时期（特蕾西娅在世、卡兹戴尔内战）
-#   integration  整合运动时期（1096–1097，塔露拉麾下）
-#   chernobog    切尔诺伯格事件 / 龙门（主线 0–3、7 章）
-#   resurrected  维多利亚篇（1098，伦蒂尼姆）
+#   integration  整合运动时期（1096–1097，龙门/切城外围冲突，塔露拉麾下）
+#   chernobog    切尔诺伯格核心事件（主线 0–3、7–8 章：切城事件与怒号光明决战）
+#   resurrected  维多利亚篇（1098，主线 9 章风暴瞭望及以后伦蒂尼姆篇）
 #   rhodes       罗德岛现时（主线之后的角色当前状态）
 PHASE_ORDER: list[str] = [
     "early",
@@ -83,41 +83,65 @@ PHASE_KEYWORDS: dict[str, list[str]] = {
     "resurrected": ["黑冠", "赦罪师", "巫术"],
 }
 
+
 # 章节代码快速映射
 #
-# v3.8.0 修正：0–7 章此前一律映射 early，等于把「切尔诺伯格/龙门/整合运动」
-# 三个可区分的阶段压成一个。按剧情：
-#   0–3 章  切尔诺伯格事件           → chernobog
-#   4–6 章  龙门与整合运动           → integration
-#   7 章    苦难摇篮（重返切尔诺伯格）→ chernobog
-#   8–9 章  怒号光明（巴别塔往事）    → babel
-#   10+ 章  维多利亚篇               → resurrected
+# 修复说明：
+# - 第 8 章《怒号光明》主线现场仍在切尔诺伯格（原表误写为巴别塔往事），归入 chernobog；
+# - 第 9 章《风暴瞭望》开启维多利亚篇，归入 resurrected（原表误写为 babel）；
+# - 移除 "CC-" -> "unknown"（危机合约不是剧情章节，且 "unknown" 会阻断后续活动/场景兜底）；
+# - 移除 "LT-" / "WD-" 硬编码：PRTS 实测 LT-1 是 {{消歧义页}}，WD-/LT- 跨多个不相关故事，
+#   写死时期会整批标错，交给活动元数据与内容证据判断；
+# - 所有「第N章」与关卡数字代码统一由 chapter_number_to_phase() 生成，杜绝多份表互相矛盾。
+def chapter_number_to_phase(ch_num: int) -> str:
+    """主线章节号 → 规范时期（唯一映射真源）"""
+    if ch_num <= 3:
+        return "chernobog"
+    if ch_num <= 6:
+        return "integration"
+    if ch_num <= 8:
+        return "chernobog"
+    return "resurrected"
+
+
 CHAPTER_PHASE_MAP: dict[str, str] = {
-    "第0章": "chernobog",
-    "第1章": "chernobog",
-    "第2章": "chernobog",
-    "第3章": "chernobog",
-    "第4章": "integration",
-    "第5章": "integration",
-    "第6章": "integration",
-    "第7章": "chernobog",
-    "第8章": "babel",
-    "第9章": "babel",
-    "第10章": "resurrected",
-    "第11章": "resurrected",
-    "第12章": "resurrected",
-    "第13章": "resurrected",
-    "第14章": "resurrected",
+    **{f"第{i}章": chapter_number_to_phase(i) for i in range(0, 15)},
     "BB-": "babel",
-    "LT-": "resurrected",
-    "H10-": "resurrected",
-    "H11-": "resurrected",
-    "H12-": "resurrected",
-    "H14-": "resurrected",
     "DM-": "babel",
-    "WD-": "early",
-    "CC-": "unknown",
+    **{f"H{i}-": chapter_number_to_phase(i) for i in (10, 11, 12, 13, 14)},
 }
+
+
+def chapter_code_to_phase(chapter: str) -> str | None:
+    """从章节标题或关卡代码解析时期（不返回 ``unknown``，未识别返回 ``None`` 以便调用方继续兜底）。
+
+    支持：
+    - 中文「第N章」（含「第8章」「第八章」暂不支持汉字数字，阿拉伯数字均可）；
+    - 数字主线代码 ``7-10``、``10-1``（位于行首或空白/括号之后，避免误吃年份 ``1096-1097``）；
+    - 高难代码 ``H13-1``（统一按主线章节号映射，不再漏 H13）；
+    - 活动前缀 ``BB-`` / ``DM-``（见 CHAPTER_PHASE_MAP，仅认非 unknown 值）。
+    """
+    if not isinstance(chapter, str) or not chapter.strip():
+        return None
+    text = chapter.strip()
+
+    m_cn = re.search(r"第(\d{1,2})章", text)
+    if m_cn:
+        return chapter_number_to_phase(int(m_cn.group(1)))
+
+    m_num = re.search(r"(?:^|[\s（(])(\d{1,2})-\d+", text)
+    if m_num:
+        return chapter_number_to_phase(int(m_num.group(1)))
+
+    m_hard = re.search(r"(?:^|[\s（(])H(\d{1,2})-\d+", text, re.IGNORECASE)
+    if m_hard:
+        return chapter_number_to_phase(int(m_hard.group(1)))
+
+    for ch_key, phase in CHAPTER_PHASE_MAP.items():
+        if phase and phase != "unknown" and ch_key in text:
+            return phase
+    return None
+
 
 # 活动名称 → 时期
 ACTIVITY_PHASE_MAP: dict[str, str] = {
@@ -280,7 +304,7 @@ ACT_TYPE_ALIASES: dict[str, str] = {
 # ──────────────────────────────────────────────
 
 SITUATION_KEYWORDS: dict[str, list[str]] = {
-    "confront": ["战斗", "敌", "进攻", "撤退", "交战", "对峙", "冲突", "攻击", "防线"],
+    "confront": ["战斗", "敌人", "进攻", "撤退", "交战", "对峙", "冲突", "攻击", "防线"],
     "comfort": ["安慰", "不必", "没关系", "不是你的错", "不要紧", "已经足够"],
     "decide": ["决定", "必须", "只能如此", "没有选择", "别无选择", "这是我的选择"],
     "reminisce": ["回忆", "过去", "曾经", "记得", "那时候", "还记得", "从前"],
@@ -300,8 +324,10 @@ PRTS_REQUEST_INTERVAL: float = 0.3  # 最小请求间隔（秒），适度放宽
 # 安全相关
 # ──────────────────────────────────────────────
 
-# slug 格式验证正则：仅允许小写字母、数字和连字符
-SLUG_RE: re.Pattern[str] = re.compile(r"^[a-z0-9][-a-z0-9]*$")
+# slug 格式验证正则：仅允许小写字母、数字和连字符，且首字符非连字符
+# SLUG_PATTERN 同时供 context.schema.json 对齐校验（test_schema_parity 锁定一致性）
+SLUG_PATTERN: str = r"^[a-z0-9][-a-z0-9]*$"
+SLUG_RE: re.Pattern[str] = re.compile(SLUG_PATTERN)
 
 # 正则复杂度限制（防止 ReDoS）
 MAX_REGEX_LENGTH: int = 500
@@ -320,8 +346,11 @@ WIKITEXT_DIALOGUE_RE: re.Pattern[str] = re.compile(
 )
 
 # 剧情模拟器脚本格式正则：[name="角色名"]对话内容
+# lookahead 覆盖任意带参数的脚本指令（如 [Blocker(a=1,...)]、[playMusic(intro=...)]、
+# [Decision(options=...)]、[Dialog]、[Character(...)]，大小写不敏感首字母均可）以及场景标题，
+# 避免旁白/指令被吞进上一句台词；同时允许遇到下一个 [name=" 时截断。
 SCRIPT_DIALOGUE_RE: re.Pattern[str] = re.compile(
-    r'\[name="([^"]+)"\]([\s\S]*?)(?=\[name=|\[dialog\]|\[Decision\]|\[HEADER\]|\[Blocker\]|\[stopmusic\]|\[playMusic\]|$)',
+    r'\[name="([^"]+)"\]([\s\S]*?)(?=\[name=|\[/?[A-Za-z][A-Za-z0-9_]*(?:\(|\])|\n={2,}|\n\s*\}\}|\n\s*\{\{|\Z)',
     re.DOTALL,
 )
 
@@ -359,6 +388,9 @@ class LineContext(_LineContextRequired, total=False):
     interlocutor: str | None
     preceding_event: str
     situation_type: str
+    phase_source: str
+    phase_confidence: str
+    phase_scope: str
 
 
 class _AnnotatedLineRequired(TypedDict):
@@ -373,7 +405,7 @@ class AnnotatedLine(_AnnotatedLineRequired, total=False):
     """语境化标注行 — context.json 的核心数据单元
 
     必填字段:
-        id: 行标识符（如 "V001", "S001", "A001"）
+        id: 行标识符（从 0 起编号，如 "V000", "S000", "A000"）
         text: 文本内容
         source: 来源类型（"voice" / "story" / "archive"）
 

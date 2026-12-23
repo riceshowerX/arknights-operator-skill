@@ -356,8 +356,14 @@ class TestCanonChecks:
 
         a = _write(tmp_path, "persona.md", "**种族**：萨卡兹")
         missing = tmp_path / "nope.md"
-        sources = canon_checker.load_sources([str(a), str(missing)])
-        assert isinstance(sources, list) and sources
+        # 默认严格拒绝缺失文件，防止静默丢失一半来源后继续交叉验证
+        import pytest
+
+        with pytest.raises(FileNotFoundError):
+            canon_checker.load_sources([str(a), str(missing)])
+        # 显式 opt-in 容错时才跳过
+        sources = canon_checker.load_sources([str(a), str(missing)], skip_missing=True)
+        assert isinstance(sources, list) and len(sources) == 1
 
     def test_validate_all_patterns_safety(self):
         canon_checker._validate_all_patterns_safety(["a+", {"pattern": "b+"}], ["c+"], "test")

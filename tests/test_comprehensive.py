@@ -748,7 +748,7 @@ class TestContextSchemaValidation(unittest.TestCase):
             "schema_version": "1.0.0",
             "annotated_lines": [
                 {
-                    "id": 0,
+                    "id": "V001",
                     "text": "我在。",
                     "source": "voice",
                     "context": {"phase": "resurrected"},
@@ -796,7 +796,7 @@ class TestContextSchemaValidation(unittest.TestCase):
         data = {
             "character": "测试",
             "slug": "test",
-            "annotated_lines": [{"id": 0}],  # 缺少 text, source, context
+            "annotated_lines": [{"id": "V001"}],  # 缺少 text, source, context
             "stats": {},
         }
         errors = validate_context(data)
@@ -810,7 +810,7 @@ class TestContextSchemaValidation(unittest.TestCase):
             "character": "测试",
             "slug": "test",
             "schema_version": "0.1",  # 旧版本
-            "annotated_lines": [{"id": 0, "text": "测试", "source": "voice", "context": {"phase": "unknown"}}],
+            "annotated_lines": [{"id": "V001", "text": "测试", "source": "voice", "context": {"phase": "unknown"}}],
             "stats": {},
         }
         errors = validate_context(data, strict=True)

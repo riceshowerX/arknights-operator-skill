@@ -86,8 +86,16 @@ class TestPhaseConfidence:
         assert result.confidence == "medium"
 
     def test_strong_marker_plus_chapter_reaches_high(self):
-        result = phase_inferrer.infer_phase_ensemble("巴别塔", chapter="第8章")
+        # 第 8 章《怒号光明》主线现场是切尔诺伯格（chernobog），与「巴别塔」文本并不一致；
+        # 真正与「巴别塔」时期一致的活动章节代码是 BB-（巴别塔活动）。
+        result = phase_inferrer.infer_phase_ensemble("巴别塔", chapter="BB-ST-1")
         assert result.confidence == "high"
+
+    def test_chapter8_is_chernobog_not_babel(self):
+        from constants import chapter_number_to_phase
+
+        assert chapter_number_to_phase(8) == "chernobog"
+        assert chapter_number_to_phase(9) == "resurrected"
 
     def test_content_regex_alone_reaches_high(self):
         result = phase_inferrer.infer_phase_ensemble("魔王重返卡兹戴尔")

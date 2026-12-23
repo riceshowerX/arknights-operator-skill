@@ -82,6 +82,13 @@ _SPEECH_ACT_RULES_BUILTIN = [
     (r"我会记住", "presence", 0.85, "记忆承诺"),
     (r"再(见|会)[。…]?", "presence", 0.8, "告别"),
     (r"保重", "presence", 0.75, "告别"),
+    # 命令/指令（与 tools/_data/speech_act_rules.json 保持一致，保证无资产文件时 9 种类型全覆盖）
+    (r"^(?:走|跟上|过来|别动|住手|闭嘴|滚|站住|让开)(?:吧|了|啊)?[。！!]?$", "directive", 0.8, "命令"),
+    (r"(?:立刻|马上|现在就)(?:去|执行|行动|出发)", "directive", 0.75, "命令"),
+    # 威胁/挑衅
+    (r"(?:你最好|别怪|否则|不然|后果自负|拭目以待|试试看|敢.{0,8}试试)", "threat", 0.75, "威胁"),
+    (r"(?:数到(?:三|3)|最后通牒|投降的?机会|别怪我不客气)", "threat", 0.82, "威胁"),
+    (r"(?:一个都(?:别想|跑不了)|活不下来|只会剩)", "threat", 0.75, "威胁"),
 ]
 
 
@@ -502,25 +509,34 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
         if line.get("source") == "archive":
             continue
 
+        if not isinstance(line, dict):
+            continue
         acts = line.get("speech_acts", [])
-        if not acts:
+        if not acts or not isinstance(acts, list):
             continue
         lines_with_acts += 1
-        if any(act.get("source") == "semantic" for act in acts):
+        if any(isinstance(act, dict) and act.get("source") == "semantic" for act in acts):
             semantic_lines += 1
 
-        ctx = line.get("context", {})
-        situation = ctx.get("situation_type", "unknown")
-        interlocutor = ctx.get("interlocutor") or "unknown"
-        phase = ctx.get("phase", "unknown")
+        ctx = line.get("context")
+        if not isinstance(ctx, dict):
+            ctx = {}
+        sit_raw = ctx.get("situation_type")
+        situation: str = sit_raw if isinstance(sit_raw, str) and sit_raw else "unknown"
+        int_raw = ctx.get("interlocutor")
+        interlocutor: str = int_raw if isinstance(int_raw, str) and int_raw else "unknown"
+        ph_raw = ctx.get("phase")
+        phase: str = ph_raw if isinstance(ph_raw, str) and ph_raw else "unknown"
 
         for act in acts:
+            if not isinstance(act, dict) or not isinstance(act.get("type"), str):
+                continue
             # 语义兜底标签（source=semantic）只保留在行级，不进入画像：
             # 它靠 TF-IDF 原型相似度得出，实测在中文短句上精度有限，
             # 混进 global/by_* 的分布会让 detect_behavioral_patterns 生成假规则。
             if act.get("source") == "semantic":
                 continue
-            act_type = ACT_TYPE_ALIASES.get(act["type"], act["type"])
+            act_type = str(ACT_TYPE_ALIASES.get(act["type"], act["type"]))
             global_dist[act_type] += 1
             by_situation[situation][act_type] += 1
             by_interlocutor[interlocutor][act_type] += 1
@@ -668,7 +684,25 @@ def main():
     matcher = build_semantic_matcher() if args.semantic else None
 
     # 分类话语行为（使用上下文感知分类）
-    annotated_lines = context.get("annotated_lines", [])
+    raw_lines = context.get("annotated_lines")
+    if not isinstance(raw_lines, list):
+        cli.fail_usage("context.json 的 annotated_lines 字段缺失或不是数组")
+    # 归一化非 dict 行与缺失/非 str 的 text（保持索引对齐），并确保 context 字段为 dict 或缺省
+    annotated_lines: list[dict] = []
+    for ln in raw_lines:
+        row = dict(ln) if isinstance(ln, dict) else {}
+        if not isinstance(row.get("text"), str):
+            row["text"] = str(row.get("text") or "")
+        if row.get("context") is not None and not isinstance(row.get("context"), dict):
+            row["context"] = {}
+        annotated_lines.append(row)
+    context["annotated_lines"] = annotated_lines
+
+    has_non_archive_text = any(ln.get("source") != "archive" and ln.get("text", "").strip() for ln in annotated_lines)
+    if not has_non_archive_text:
+        cli.safe_print("错误：context.json 中没有非档案对话文本，拒绝覆盖上下文或产出空画像", file=sys.stderr)
+        sys.exit(cli.EXIT_FAILURE)
+
     context_results = classify_with_context(annotated_lines, matcher=matcher)
 
     semantic_count = 0
@@ -679,7 +713,7 @@ def main():
             line["speech_acts"] = context_results[idx]
         else:
             line["speech_acts"] = classify_speech_acts(line["text"], matcher)
-        if any(act.get("source") == "semantic" for act in line["speech_acts"]):
+        if any(isinstance(act, dict) and act.get("source") == "semantic" for act in line["speech_acts"]):
             semantic_count += 1
 
     # 构建画像
@@ -722,7 +756,7 @@ def main():
     if args.output_profile:
         atomic_write_json(args.output_profile, profile)
 
-    print(
+    cli.safe_print(
         json.dumps(
             {
                 "success": True,

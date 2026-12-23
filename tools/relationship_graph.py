@@ -60,8 +60,9 @@ _OPERATOR_DB_BUILTIN = {
     "博士": {"en": "Doctor", "race": "未知", "faction": "罗德岛"},
     "凯尔希": {"en": "Kal'tsit", "race": "菲林", "faction": "罗德岛"},
     "可露希尔": {"en": "Closure", "race": "吸血鬼", "faction": "罗德岛"},
-    "W": {"en": "Wiš'adel", "race": "萨卡兹", "faction": "罗德岛"},
+    "W": {"en": "W", "race": "萨卡兹", "faction": "罗德岛"},
     "维什戴尔": {"en": "Wiš'adel", "race": "萨卡兹", "faction": "罗德岛"},
+    "早露": {"en": "Poca", "race": "乌萨斯", "faction": "罗德岛"},
     # 整合运动
     "塔露拉": {"en": "Talulah", "race": "德拉克", "faction": "整合运动"},
     "爱国者": {"en": "Patriot", "race": "萨卡兹", "faction": "整合运动"},
@@ -85,8 +86,8 @@ _OPERATOR_DB_BUILTIN = {
     "赫德雷": {"en": "Hoederer", "race": "萨卡兹", "faction": "卡兹戴尔"},
     "伊内丝": {"en": "Ines", "race": "卡普里尼", "faction": "卡兹戴尔"},
     "罗德岛精英干员Scout": {"en": "Scout", "race": "萨卡兹", "faction": "罗德岛"},
-    "迷迭香": {"en": "Rosa", "race": "斐迪亚", "faction": "罗德岛"},
-    "Logos": {"en": "Logos", "race": "萨卡兹", "faction": "罗德岛"},
+    "迷迭香": {"en": "Rosmontis", "race": "菲林", "faction": "罗德岛"},
+    "逻各斯": {"en": "Logos", "race": "萨卡兹", "faction": "罗德岛"},
     "赦罪师": {"en": "Confessor", "race": "萨卡兹", "faction": "卡兹戴尔"},
     "军事委员会": {"en": "Military Commission", "race": "萨卡兹", "faction": "卡兹戴尔"},
     # 其他
@@ -102,7 +103,7 @@ _ALIAS_MAP_BUILTIN = {
     "Doctor": "博士",
     "Kal'tsit": "凯尔希",
     "Closure": "可露希尔",
-    "Wiš'adel": "W",
+    "Wiš'adel": "维什戴尔",
     "W": "W",
     "维什戴尔": "维什戴尔",
     "Talulah": "塔露拉",
@@ -123,8 +124,11 @@ _ALIAS_MAP_BUILTIN = {
     "Hoederer": "赫德雷",
     "Ines": "伊内丝",
     "Scout": "罗德岛精英干员Scout",
-    "Rosa": "迷迭香",
-    "Logos": "Logos",
+    "Rosa": "早露",
+    "Poca": "早露",
+    "Роса": "早露",
+    "Rosmontis": "迷迭香",
+    "Logos": "逻各斯",
     "Mephisto": "梅菲斯特",
     "Faust": "浮士德",
     "Hoshiguma": "星熊",
@@ -133,7 +137,7 @@ _ALIAS_MAP_BUILTIN = {
     "Dagda": "达格达",
     "Confessor": "赦罪师",
     "Military Commission": "军事委员会",
-    # 中文别称
+    # 中文别称（注意：带高歧义的泛化称谓仅用于显式名称归一，不参与正文子串自动抽取，见 _NON_ENTITY_ALIASES）
     "魔王": "特蕾西娅",
     "兄长": "特雷西斯",
     "小兔子": "阿米娅",
@@ -142,6 +146,10 @@ _ALIAS_MAP_BUILTIN = {
     "赫总": "赫德雷",
     "伊内丝小姐": "伊内丝",
 }
+
+# 泛化称谓 / 头衔：在正文中作为普通名词高频出现（如「她的兄长」「历代魔王」「那个老女人」），
+# 直接做子串匹配会大量误抽实体。仅保留 normalize_name 的显式精确归一能力，不加入正文自动抽取。
+_NON_ENTITY_ALIASES: frozenset[str] = frozenset({"兄长", "小兔子", "老女人", "魔王", "凯太后", "赫总", "伊内丝小姐"})
 
 
 # 角色名库「读不出来」的哨兵值（用于区分「解析失败」与「合法空对象」）
@@ -286,18 +294,49 @@ RELATIONSHIP_PATTERNS = [
 
 
 def normalize_name(name: str, operator_db: dict | None = None, alias_map: dict | None = None) -> str | None:
-    """将名称标准化为中文名"""
+    """将名称标准化为角色库规范名。
+
+    - 非字符串 / 纯空白输入返回 ``None``（不抛 ``AttributeError``）；
+    - 支持正名、别名（别名查找不区分大小写，如 ``"amiya"``）以及 ``en`` 字段大小写不敏感匹配；
+    - 支持链式别名跟随并做环检测（避免 ``A->B->A`` 死循环）。
+    """
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip()
+    if not cleaned:
+        return None
     db = operator_db or _OPERATOR_DB_BUILTIN
     aliases = alias_map or _ALIAS_MAP_BUILTIN
 
-    name = name.strip()
-    if name in db:
-        return name
-    if name in aliases:
-        return aliases[name]
+    current = cleaned
+    visited: set[str] = set()
+    for _ in range(10):
+        if current in db:
+            return current
+        if current.lower() in visited:
+            # 别名映射成环且未落到名库中的正式键，无法唯一归一
+            return None
+        visited.add(current.lower())
+        target = aliases.get(current)
+        if not isinstance(target, str):
+            target = None
+            for ak, av in aliases.items():
+                if isinstance(ak, str) and ak.lower() == current.lower() and isinstance(av, str):
+                    target = av
+                    break
+        if not target or not target.strip():
+            break
+        current = target.strip()
+    if current in db:
+        return current
+
+    lower_name = cleaned.lower()
     for cn, info in db.items():
-        if info.get("en", "").lower() == name.lower():
+        if isinstance(info, dict) and str(info.get("en", "")).lower() == lower_name:
             return cn
+    # 自定义别名表指向了名库外的规范名时，仍返回解析出的目标名
+    if current != cleaned and current:
+        return current
     return None
 
 
@@ -392,22 +431,33 @@ class _AhoCorasick:
 # 公共别名（供测试和外部使用）
 AhoCorasickMatcher = _AhoCorasick
 
-# 全局 Aho-Corasick 自动机缓存（按 operator_db + alias_map 的 key 集合构建）
-_ac_cache: dict[frozenset, _AhoCorasick] = {}
+# 全局 Aho-Corasick 自动机缓存（键包含 alias 的目标值，避免同键不同值时命中旧自动机）
+_AC_CACHE_MAXSIZE = 32
+_ac_cache: dict[tuple[frozenset, frozenset], _AhoCorasick] = {}
 
 
 def _build_ac_automaton(db: dict, aliases: dict) -> _AhoCorasick:
-    """构建或获取缓存的 Aho-Corasick 自动机"""
-    cache_key = frozenset(db.keys()) | frozenset(aliases.keys())
-    if cache_key not in _ac_cache:
-        ac = _AhoCorasick()
-        for name in db:
+    """构建或获取缓存的 Aho-Corasick 自动机（跳过非实体泛化称谓）"""
+    active_aliases = {k: v for k, v in aliases.items() if isinstance(k, str) and k and k not in _NON_ENTITY_ALIASES}
+    cache_key = (
+        frozenset(str(k) for k in db if isinstance(k, str) and k),
+        frozenset((k, str(v)) for k, v in active_aliases.items()),
+    )
+    cached = _ac_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    ac = _AhoCorasick()
+    for name in db:
+        if isinstance(name, str) and name:
             ac.add_pattern(name, name)
-        for alias in aliases:
-            ac.add_pattern(alias, f"alias:{alias}")
-        ac.build()
-        _ac_cache[cache_key] = ac
-    return _ac_cache[cache_key]
+    for alias in active_aliases:
+        ac.add_pattern(alias, f"alias:{alias}")
+    ac.build()
+    if len(_ac_cache) >= _AC_CACHE_MAXSIZE:
+        # FIFO 淘汰最旧缓存，防止长进程处理大量自定义名库时无界增长
+        _ac_cache.pop(next(iter(_ac_cache)))
+    _ac_cache[cache_key] = ac
+    return ac
 
 
 def extract_entities(text: str, operator_db: dict | None = None, alias_map: dict | None = None) -> list[str]:
@@ -437,7 +487,9 @@ def extract_entities(text: str, operator_db: dict | None = None, alias_map: dict
     for candidate in sorted(candidates):
         if candidate.startswith("alias:"):
             alias = candidate[6:]
-            cn_name = aliases[alias]
+            if alias not in aliases:
+                continue
+            cn_name = normalize_name(aliases[alias], db, aliases) or str(aliases[alias])
             if cn_name not in seen and _is_name_in_text(alias, text):
                 found.append(cn_name)
                 seen.add(cn_name)
@@ -1409,6 +1461,10 @@ def main():
     if not args.context_json and not args.input:
         cli.fail_usage("请指定 --context-json（语境化模式）或 --input（传统模式）")
 
+    if args.operator_db:
+        # 用户显式指定的自定义名库路径写错时不得静默回退内建名库
+        cli.require_input_file(args.operator_db, "自定义角色名库文件")
+
     # 加载角色名库
     operator_db, alias_map = load_operator_db(args.operator_db)
 
@@ -1425,7 +1481,6 @@ def main():
         report = {
             "mode": "contextual",
             "character": context.get("character", "unknown"),
-            # 图级摘要（边数/类型分布/最强边），完整边见 context.json 的 annotated_relations
             "summary": result["summary"],
             "global_edges": len(result["global_graph"].get("edges", [])),
             "global_nodes": len(result["global_graph"].get("nodes", [])),
@@ -1433,6 +1488,9 @@ def main():
             "phase_graphs": {phase: len(graph.get("edges", [])) for phase, graph in result["phase_graphs"].items()},
             "trajectories": result["trajectories"],
             "annotated_relations_count": len(result["annotated_relations"]),
+            # 内嵌完整关系边，使 relationship_graph.json 本身成为自包含产物（不必跨文件读取 context.json）
+            "annotated_relations": result["annotated_relations"],
+            "global_graph": result["global_graph"],
         }
 
         if report["global_edges"] == 0:
@@ -1451,8 +1509,11 @@ def main():
             print(text)
     else:
         # 传统模式
-        all_relationships = []
+        # 传统模式：输入文件缺失时统一走 cli.require_input_file（中文单行错误 + 退出码 2，不抛裸 traceback）
+        for filepath in args.input:
+            cli.require_input_file(filepath, f"输入文件（{filepath}）")
 
+        all_relationships = []
         for filepath in args.input:
             parts = load_text(filepath, args.format)
             for text, source in parts:

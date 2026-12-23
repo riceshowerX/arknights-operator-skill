@@ -14,6 +14,8 @@ Persona 一致性验证器 —— 用角色已知对话验证生成 Persona 的�
 """
 
 import argparse
+import csv
+import io
 import json
 import re
 import sys
@@ -25,7 +27,8 @@ _TOOLS_DIR = Path(__file__).parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from shared_utils import atomic_write_text, read_text_utf8, setup_logging
+import cli
+from shared_utils import atomic_write_text, load_json_safe, read_text_utf8, setup_logging
 
 logger = setup_logging("persona_validator")
 
@@ -34,7 +37,10 @@ logger = setup_logging("persona_validator")
 # 综合评分权重（单一来源，避免两处复制漂移）
 # ──────────────────────────────────────────────
 
-#: 六层评分权重（Layer 0 权重最高）。数值为产品决策，禁止随意调整。
+#: 综合评分权重（六层核心权重 + 两个独立量化扩展维度）。
+#: 核心六层权重保持原比例；``style_consistency`` / ``relationship_tone`` 仅在对应产物
+#: 存在且检查未跳过时并入总分，由 _weighted_overall_score 在实际可用层之间按比例归一化
+#: （扩展产物缺失时，六层加权结果与原算法完全一致）。
 LAYER_WEIGHTS: dict[str, float] = {
     "layer0": 0.35,
     "layer1": 0.10,
@@ -42,18 +48,23 @@ LAYER_WEIGHTS: dict[str, float] = {
     "layer3": 0.10,
     "layer4": 0.05,
     "layer5": 0.20,
+    "style_consistency": 0.15,
+    "relationship_tone": 0.05,
 }
 
 
 def _layer_has_testable_rules(layer_result: dict) -> bool:
     """该层是否存在可自动验证的规则。
 
-    新结构结果带 ``testable_rules`` / ``testable_checks`` / ``testable_taboos``；
-    旧调用方（或合成字典）没有这些键时视为可测，保持向后兼容。
+    - ``skipped=True`` 的结果一律不计入总分（扩展检查在缺数据时返回 skipped=True 而非 100 分）；
+    - 新结构结果带 ``testable_rules`` / ``testable_checks`` / ``testable_taboos`` 时要求计数 > 0；
+    - 旧调用方（或合成字典）没有这些键且未标记 skipped 时视为可测，保持向后兼容。
 
     没有任何可测规则的层若按 100 分计入，会把总分系统性抬高（例如 W 样例中
     Layer 1/3/4/5 均无可测证据，却贡献了 45% 的权重 → 80.1 分 B 级）。
     """
+    if not isinstance(layer_result, dict) or layer_result.get("skipped"):
+        return False
     for key in ("testable_rules", "testable_checks", "testable_taboos"):
         if key in layer_result:
             return int(layer_result.get(key) or 0) > 0
@@ -132,11 +143,12 @@ def parse_persona(filepath: str) -> dict:
         "corrections": [],
     }
 
-    # 提取 Layer 0 规则
+    # 提取 Layer 0 规则（限定 ^## 行首二级标题，遇到下一个任意 ## 小节即止，避免吞入附录/补充说明）
+    content = content.replace("\r\n", "\n")
     layer0_match = re.search(
-        r"##\s+Layer\s*0.*?\n(.*?)(?=\n##\s+Layer|\n##\s+Correction|\Z)",
+        r"^##\s+Layer\s*0[^\n]*\n(.*?)(?=^##\s+|\Z)",
         content,
-        re.DOTALL,
+        re.DOTALL | re.MULTILINE,
     )
     if layer0_match:
         rules_text = layer0_match.group(1)
@@ -147,9 +159,9 @@ def parse_persona(filepath: str) -> dict:
 
     # 提取 Layer 1 身份与自我认知
     layer1_match = re.search(
-        r"##\s+Layer\s*1.*?\n(.*?)(?=\n##\s+Layer|\n##\s+Correction|\Z)",
+        r"^##\s+Layer\s*1[^\n]*\n(.*?)(?=^##\s+|\Z)",
         content,
-        re.DOTALL,
+        re.DOTALL | re.MULTILINE,
     )
     if layer1_match:
         text = layer1_match.group(1)
@@ -160,9 +172,9 @@ def parse_persona(filepath: str) -> dict:
 
     # 提取 Layer 2 表达风格
     layer2_match = re.search(
-        r"##\s+Layer\s*2.*?\n(.*?)(?=\n##\s+Layer|\n##\s+Correction|\Z)",
+        r"^##\s+Layer\s*2[^\n]*\n(.*?)(?=^##\s+|\Z)",
         content,
-        re.DOTALL,
+        re.DOTALL | re.MULTILINE,
     )
     if layer2_match:
         style_text = layer2_match.group(1)
@@ -181,9 +193,9 @@ def parse_persona(filepath: str) -> dict:
 
     # 提取 Layer 3 决策与判断机制
     layer3_match = re.search(
-        r"##\s+Layer\s*3.*?\n(.*?)(?=\n##\s+Layer|\n##\s+Correction|\Z)",
+        r"^##\s+Layer\s*3[^\n]*\n(.*?)(?=^##\s+|\Z)",
         content,
-        re.DOTALL,
+        re.DOTALL | re.MULTILINE,
     )
     if layer3_match:
         text = layer3_match.group(1)
@@ -194,9 +206,9 @@ def parse_persona(filepath: str) -> dict:
 
     # 提取 Layer 4 关系行为模式
     layer4_match = re.search(
-        r"##\s+Layer\s*4.*?\n(.*?)(?=\n##\s+Layer|\n##\s+Correction|\Z)",
+        r"^##\s+Layer\s*4[^\n]*\n(.*?)(?=^##\s+|\Z)",
         content,
-        re.DOTALL,
+        re.DOTALL | re.MULTILINE,
     )
     if layer4_match:
         text = layer4_match.group(1)
@@ -205,11 +217,11 @@ def parse_persona(filepath: str) -> dict:
             if line.startswith("-"):
                 result["layer4_relations"].append(line.lstrip("- "))
 
-    # 提取 Layer 5 禁忌
+    # 提取 Layer 5 禁忌（旧版只到 Correction 或 EOF 才停，导致 Layer 5 后的「## 附录」小节被误读为禁忌）
     layer5_match = re.search(
-        r"##\s+Layer\s*5.*?\n(.*?)(?=\n##\s+Correction|\Z)",
+        r"^##\s+Layer\s*5[^\n]*\n(.*?)(?=^##\s+|\Z)",
         content,
-        re.DOTALL,
+        re.DOTALL | re.MULTILINE,
     )
     if layer5_match:
         taboo_text = layer5_match.group(1)
@@ -220,9 +232,9 @@ def parse_persona(filepath: str) -> dict:
 
     # 提取 Correction
     correction_match = re.search(
-        r"##\s+Correction\s*记录.*?\n(.*?)(?=\n##\s+|\Z)",
+        r"^##\s+Correction[^\n]*\n(.*?)(?=^##\s+|\Z)",
         content,
-        re.DOTALL,
+        re.DOTALL | re.MULTILINE,
     )
     if correction_match:
         corr_text = correction_match.group(1)
@@ -247,20 +259,35 @@ def load_dialogues(filepath: str, fmt: str = "plain") -> list[str]:
 
     if fmt == "prts-json":
         data = json.loads(content)
-        if isinstance(data, dict) and "voice_lines" in data:
-            return [v.get("text", "") for v in data["voice_lines"] if v.get("text")]
+        if isinstance(data, dict) and isinstance(data.get("voice_lines"), list):
+            return [
+                v["text"].strip()
+                for v in data["voice_lines"]
+                if isinstance(v, dict) and isinstance(v.get("text"), str) and v.get("text", "").strip()
+            ]
+        if isinstance(data, dict) and isinstance(data.get("dialogues"), list):
+            return [
+                d["text"].strip()
+                for d in data["dialogues"]
+                if isinstance(d, dict)
+                and d.get("is_target", True)
+                and isinstance(d.get("text"), str)
+                and d.get("text", "").strip()
+            ]
         return []
 
     elif fmt == "csv":
-        lines = []
-        for i, row in enumerate(content.strip().split("\n")):
-            if i == 0 and "label" in row.lower():
-                continue  # skip header
-            parts = row.split(",", 1)
-            if len(parts) == 2:
-                lines.append(parts[1].strip())
-            elif len(parts) == 1 and parts[0].strip():
-                lines.append(parts[0].strip())
+        # 使用标准库 csv.reader：正确处理双引号包裹、内嵌逗号与双引号转义的台词
+        lines: list[str] = []
+        for i, row in enumerate(csv.reader(io.StringIO(content))):
+            if not row or all(not cell.strip() for cell in row):
+                continue
+            if not lines and i == 0 and "label" in row[0].strip().lower():
+                continue  # skip header（仅当首行第一列像 label 表头时）
+            text = row[1] if len(row) >= 2 else row[0]
+            text = text.strip()
+            if text:
+                lines.append(text)
         return lines
 
     else:  # plain
@@ -507,6 +534,8 @@ def validate_layer2_style(dialogues: list[str], style: dict) -> dict:
             clean_phrase = phrase.strip()
             for q in ("「", "」", "“", "”", "‘", "’"):
                 clean_phrase = clean_phrase.removeprefix(q).removesuffix(q)
+            if not clean_phrase:
+                continue
             count = sum(1 for d in dialogues if clean_phrase in d)
             freq = round(count / len(dialogues) * 100, 1) if dialogues else 0
             checks.append(
@@ -515,20 +544,33 @@ def validate_layer2_style(dialogues: list[str], style: dict) -> dict:
                     "item": clean_phrase,
                     "occurrence_count": count,
                     "frequency_pct": freq,
-                    "status": "consistent" if freq > 5 or count > 0 else "absent",
+                    # 口头禅是特征用语而非每句必说：出现即一致；未出现记为中性 not_observed，
+                    # 不再因「这段台词没说口头禅」而扣分拉低 overall_score。
+                    "status": "consistent" if count > 0 else "not_observed",
                 }
             )
 
     # 高频词检测
     freq_words = style.get("frequent_words", [])
     for word in freq_words:
+        if not isinstance(word, str) or not word:
+            continue
         count = sum(d.count(word) for d in dialogues)
+        hit_lines = sum(1 for d in dialogues if word in d)
+        line_ratio = round(hit_lines / len(dialogues) * 100, 1) if dialogues else 0.0
+        if count >= 3 or line_ratio >= 20.0:
+            status = "frequent"
+        elif count > 0:
+            status = "consistent"
+        else:
+            status = "not_observed"
         checks.append(
             {
                 "type": "frequent_word",
                 "item": word,
                 "occurrence_count": count,
-                "status": "frequent" if count >= 3 else "rare",
+                "frequency_pct": line_ratio,
+                "status": status,
             }
         )
 
@@ -550,13 +592,14 @@ def validate_layer2_style(dialogues: list[str], style: dict) -> dict:
         )
 
     consistent = sum(1 for c in checks if c["status"] in ["consistent", "frequent"])
-    total = len(checks) if checks else 1
-    score = round(consistent / total * 100, 1)
+    scored_total = sum(1 for c in checks if c["status"] in ["consistent", "frequent", "inconsistent"])
+    # 无有效计分项（如全部特征词均未出现且无自称约束）时 score=None，不虚报 0 分或 100 分
+    score = round(consistent / scored_total * 100, 1) if scored_total > 0 else None
 
     return {
         "score": score,
         "checks": checks,
-        "testable_checks": len(checks),
+        "testable_checks": scored_total,
     }
 
 
@@ -572,6 +615,8 @@ def validate_layer5_taboos(dialogues: list[str], taboos: list[str]) -> dict:
 
     hits = []
     testable_taboos = 0
+    violated_taboos = 0
+    violation_lines_total = 0
 
     for taboo in taboos:
         # 提取禁忌中的核心词
@@ -580,27 +625,36 @@ def validate_layer5_taboos(dialogues: list[str], taboos: list[str]) -> dict:
             continue  # 没有可检测关键词的禁忌不计入可测规则
         testable_taboos += 1
 
+        taboo_hit = False
         for _i, dialogue in enumerate(dialogue_lines):
-            for kw in keywords:
-                if kw in dialogue:
-                    hits.append(
-                        {
-                            "taboo": taboo[:80],
-                            "keyword": kw,
-                            "dialogue": dialogue[:100],
-                        }
-                    )
+            matched_kws = [kw for kw in keywords if kw in dialogue]
+            if matched_kws:
+                taboo_hit = True
+                # 同一条台词命中同一禁忌的多个关键词只记一次违规（旧实现按关键词数重复累加扣到 0 分）
+                violation_lines_total += 1
+                hits.append(
+                    {
+                        "taboo": taboo[:80],
+                        "keywords": matched_kws,
+                        "keyword": matched_kws[0],
+                        "dialogue": dialogue[:100],
+                    }
+                )
+        if taboo_hit:
+            violated_taboos += 1
 
-    score = None if testable_taboos == 0 else (100 if not hits else max(0, 100 - len(hits) * 10))
+    # 与 Layer 0/1/3/4 对齐为「规则通过率」口径（百分比 0-100），避免按命中次数扣分导致量纲不一致
+    score = None if testable_taboos == 0 else round((testable_taboos - violated_taboos) / testable_taboos * 100, 1)
 
     return {
         "score": score,
         "taboo_count": len(taboos),
         "testable_taboos": testable_taboos,
+        "violated_taboos": violated_taboos,
         "total_lines": len(dialogues),
         "dialogue_lines_checked": len(dialogue_lines),
         "narrative_lines_skipped": len(dialogues) - len(dialogue_lines),
-        "violation_count": len(hits),
+        "violation_count": violation_lines_total,
         "violations": hits[:5],
     }
 
@@ -679,12 +733,19 @@ def validate_style_consistency(dialogues: list[str], fingerprint: dict) -> dict:
     checks = []
 
     if not fingerprint:
-        return {"score": 100, "checks": [], "issues": [], "note": "无指纹数据，跳过一致性检查"}
+        return {
+            "score": None,
+            "checks": [],
+            "issues": [],
+            "testable_checks": 0,
+            "skipped": True,
+            "note": "无指纹数据，跳过一致性检查",
+        }
 
-    # 双读维度；四个 key 全缺失时保持原行为（score=100、无 checks），并标注 skipped
+    # 双读维度；四个 key 全缺失时不计入总分（score=None + skipped=True）
     dims, all_missing = _resolve_style_dims(fingerprint)
     if all_missing:
-        return {"score": 100, "checks": [], "issues": [], "skipped": True}
+        return {"score": None, "checks": [], "issues": [], "testable_checks": 0, "skipped": True}
 
     # 1. 句式长度一致性
     sentence_length = dims["sentence_length"]
@@ -786,15 +847,16 @@ def validate_style_consistency(dialogues: list[str], fingerprint: dict) -> dict:
             }
         )
 
-    # 计算综合评分
+    # 计算综合评分（仅有 status 为 consistent/inconsistent 的维度参与，全为 info 时不虚报 100 分）
     consistent_count = sum(1 for c in checks if c.get("status") == "consistent")
     total_checks = len([c for c in checks if c.get("status") in ("consistent", "inconsistent")])
-    score = round(consistent_count / total_checks * 100, 1) if total_checks > 0 else 100
+    score = round(consistent_count / total_checks * 100, 1) if total_checks > 0 else None
 
     return {
         "score": score,
         "checks": checks,
         "issues": issues,
+        "testable_checks": total_checks,
     }
 
 
@@ -877,6 +939,39 @@ def validate_behavior_consistency(dialogues: list[str], persona: dict) -> dict:
     }
 
 
+def _build_extended_checks(
+    persona: dict,
+    dialogues: list[str],
+    base_dir: Path | None = None,
+    context_relations: list | None = None,
+) -> dict[str, Any]:
+    """汇总三个补充校验器的结果（写入报告的 extended_checks 字段）
+
+    说明：其中 ``style_consistency`` 与 ``relationship_tone`` 提供六层文本规则之外的独立量化信号
+    （对话指纹与关系图谱），在全局总分中按 ``LAYER_WEIGHTS`` 融合（缺数据 skipped 时自动剔除）；
+    ``behavior_consistency`` 是对 Layer 0/5 行为的交叉复核汇总，为避免重复计分仅作参考展示。
+    """
+    extended: dict[str, Any] = {
+        "behavior_consistency": validate_behavior_consistency(dialogues, persona),
+    }
+    if base_dir is not None:
+        fp = load_json_safe(base_dir / "fingerprint.json")
+        if isinstance(fp, dict) and fp:
+            extended["style_consistency"] = validate_style_consistency(dialogues, fp)
+
+    graph_payload: dict[str, Any] | None = None
+    if isinstance(context_relations, list) and context_relations:
+        graph_payload = {"annotated_relations": context_relations}
+    elif base_dir is not None:
+        loaded = load_json_safe(base_dir / "relationship_graph.json")
+        if isinstance(loaded, dict) and loaded:
+            graph_payload = loaded
+    if graph_payload is not None:
+        extended["relationship_tone"] = validate_relationship_tone(dialogues, persona, graph_payload)
+
+    return extended
+
+
 def validate_relationship_tone(dialogues: list[str], persona: dict, relationship_graph: dict) -> dict:
     """
     验证对不同对象的语气差异是否符合 Layer 4 关系行为模式
@@ -898,23 +993,57 @@ def validate_relationship_tone(dialogues: list[str], persona: dict, relationship
 
     layer4_relations = persona.get("layer4_relations", [])
     if not layer4_relations:
-        return {"score": 100, "checks": [], "issues": [], "note": "无 Layer 4 规则，跳过关系语气检查"}
+        return {
+            "score": None,
+            "checks": [],
+            "issues": [],
+            "testable_checks": 0,
+            "skipped": True,
+            "note": "无 Layer 4 规则，跳过关系语气检查",
+        }
 
     # 检查是否有关系图谱数据
     if not relationship_graph:
-        return {"score": 100, "checks": [], "issues": [], "note": "无关系图谱数据，跳过关系语气检查"}
+        return {
+            "score": None,
+            "checks": [],
+            "issues": [],
+            "testable_checks": 0,
+            "skipped": True,
+            "note": "无关系图谱数据，跳过关系语气检查",
+        }
 
-    # 提取关系类型
-    relations = relationship_graph.get("relations", [])
-    if not relations:
-        return {"score": 100, "checks": [], "issues": [], "note": "关系图谱为空，跳过关系语气检查"}
+    # 提取关系类型（兼容生产字段 annotated_relations / relations / global_graph.edges 与 to / target）
+    if not isinstance(relationship_graph, dict):
+        return {
+            "score": None,
+            "checks": [],
+            "issues": [],
+            "testable_checks": 0,
+            "skipped": True,
+            "note": "关系图谱格式非对象，跳过关系语气检查",
+        }
+    relations = relationship_graph.get("annotated_relations") or relationship_graph.get("relations")
+    if not relations and isinstance(relationship_graph.get("global_graph"), dict):
+        relations = relationship_graph["global_graph"].get("edges")
+    if not isinstance(relations, list) or not relations:
+        return {
+            "score": None,
+            "checks": [],
+            "issues": [],
+            "testable_checks": 0,
+            "skipped": True,
+            "note": "关系图谱为空，跳过关系语气检查",
+        }
 
     # 统计不同关系类型的语气特征
     tone_by_relation: dict[str, list] = {}
     for rel in relations:
-        target = rel.get("target", "")
+        if not isinstance(rel, dict):
+            continue
+        target = rel.get("to") or rel.get("target") or ""
         rel_type = rel.get("type", "unknown")
-        strength = rel.get("strength", 0)
+        strength = rel.get("strength") if isinstance(rel.get("strength"), (int, float)) else 0
 
         if target and rel_type:
             tone_by_relation.setdefault(rel_type, []).append(
@@ -952,6 +1081,7 @@ def validate_relationship_tone(dialogues: list[str], persona: dict, relationship
         "score": score,
         "checks": checks,
         "issues": issues,
+        "testable_checks": 1,
     }
 
 
@@ -1007,8 +1137,9 @@ def validate(persona_path: str, dialogues_path: str, fmt: str = "plain") -> dict
     persona = parse_persona(persona_path)
     dialogues = load_dialogues(dialogues_path, fmt)
 
+    dialogues = [d.strip() for d in dialogues if isinstance(d, str) and d.strip()]
     if not dialogues:
-        return {"error": "未找到任何对话数据", "score": 0}
+        return {"error": "未找到任何对话数据", "score": 0, "overall_score": 0}
 
     # 各层验证
     layer0_result = validate_layer0(dialogues, persona["layer0_rules"])
@@ -1018,7 +1149,8 @@ def validate(persona_path: str, dialogues_path: str, fmt: str = "plain") -> dict
     layer4_result = validate_layer4_relations(dialogues, persona["layer4_relations"])
     layer5_result = validate_layer5_taboos(dialogues, persona["layer5_taboos"])
 
-    # 综合评分（Layer 0 权重最高，新增 Layer 1/3/4 参与计算；权重见 LAYER_WEIGHTS）
+    # 综合评分（Layer 0 权重最高；有独立证据的扩展维度一并融合，权重见 LAYER_WEIGHTS）
+    extended = _build_extended_checks(persona, dialogues, Path(dialogues_path).parent)
     layers = {
         "layer0": layer0_result,
         "layer1": layer1_result,
@@ -1027,6 +1159,9 @@ def validate(persona_path: str, dialogues_path: str, fmt: str = "plain") -> dict
         "layer4": layer4_result,
         "layer5": layer5_result,
     }
+    for ext_key in ("style_consistency", "relationship_tone"):
+        if ext_key in extended:
+            layers[ext_key] = extended[ext_key]
     overall_score = _weighted_overall_score(layers)
     scored_layers = _scored_layers(layers)
     grade = _score_to_grade(overall_score) if scored_layers else "未评分 — 没有可自动验证的规则"
@@ -1043,6 +1178,7 @@ def validate(persona_path: str, dialogues_path: str, fmt: str = "plain") -> dict
         "corrections_count": len(persona["corrections"]),
         "scored_layers": scored_layers,
         "grade": grade,
+        "extended_checks": extended,
     }
 
 
@@ -1071,29 +1207,51 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
     """
     persona = parse_persona(persona_path)
 
-    context = json.loads(read_text_utf8(context_path))
+    context = load_json_safe(context_path)
+    if not isinstance(context, dict):
+        return {"error": "context.json 顶层不是 JSON 对象", "score": 0, "overall_score": 0}
 
-    lines = context.get("annotated_lines", [])
+    raw_lines = context.get("annotated_lines", [])
+    lines = [ln for ln in raw_lines if isinstance(ln, dict)] if isinstance(raw_lines, list) else []
 
-    # 全局对话
-    all_dialogues = [line.get("text", "") for line in lines if line.get("source") != "archive" and line.get("text")]
+    # 一次遍历按维度分桶：防御 context=None、非 str 的 text / phase（不可哈希对象会导致 TypeError）
+    all_dialogues: list[str] = []
+    by_phase: dict[str, list[str]] = {}
+    by_interlocutor: dict[str, list[str]] = {}
+    by_situation: dict[str, list[str]] = {}
+    by_source: dict[str, list[str]] = {}
+
+    for line in lines:
+        text = line.get("text")
+        if line.get("source") == "archive" or not isinstance(text, str) or not text.strip():
+            continue
+        text = text.strip()
+        all_dialogues.append(text)
+
+        ctx_info = line.get("context")
+        if not isinstance(ctx_info, dict):
+            ctx_info = {}
+        phase = ctx_info.get("phase")
+        if isinstance(phase, str) and phase and phase != "unknown":
+            by_phase.setdefault(phase, []).append(text)
+        person = ctx_info.get("interlocutor")
+        if isinstance(person, str) and person and person != "unknown":
+            by_interlocutor.setdefault(person, []).append(text)
+        situation = ctx_info.get("situation_type")
+        if isinstance(situation, str) and situation and situation != "unknown":
+            by_situation.setdefault(situation, []).append(text)
+        src = line.get("source") or "unknown"
+        if isinstance(src, str) and src != "archive":
+            by_source.setdefault(src, []).append(text)
 
     if not all_dialogues:
-        return {"error": "context.json 中无可用对话数据", "score": 0}
+        return {"error": "context.json 中无可用对话数据", "score": 0, "overall_score": 0}
 
     # 全局验证
     global_result = _validate_against_dialogues(persona, all_dialogues)
 
     # 按 period 分片验证
     phase_results = {}
-    by_phase: dict[str, list[str]] = {}
-    for line in lines:
-        if line.get("source") == "archive" or not line.get("text"):
-            continue
-        phase = line.get("context", {}).get("phase", "unknown")
-        if phase != "unknown":
-            by_phase.setdefault(phase, []).append(line["text"])
-
     MIN_SLICE_SIZE = 2  # noqa: N806  (模块常量风格)
     for phase, phase_dialogues in by_phase.items():
         if len(phase_dialogues) >= MIN_SLICE_SIZE:
@@ -1104,14 +1262,6 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
 
     # 按 interlocutor 分片验证
     interlocutor_results = {}
-    by_interlocutor: dict[str, list[str]] = {}
-    for line in lines:
-        if line.get("source") == "archive" or not line.get("text"):
-            continue
-        person = line.get("context", {}).get("interlocutor") or "unknown"
-        if person != "unknown":
-            by_interlocutor.setdefault(person, []).append(line["text"])
-
     for person, person_dialogues in by_interlocutor.items():
         if len(person_dialogues) >= MIN_SLICE_SIZE:
             result = _validate_against_dialogues(persona, person_dialogues)
@@ -1121,14 +1271,6 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
 
     # 按 situation_type 分片验证
     situation_results = {}
-    by_situation: dict[str, list[str]] = {}
-    for line in lines:
-        if line.get("source") == "archive" or not line.get("text"):
-            continue
-        situation = line.get("context", {}).get("situation_type", "unknown")
-        if situation != "unknown":
-            by_situation.setdefault(situation, []).append(line["text"])
-
     for situation, situation_dialogues in by_situation.items():
         if len(situation_dialogues) >= MIN_SLICE_SIZE:
             result = _validate_against_dialogues(persona, situation_dialogues)
@@ -1138,14 +1280,6 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
 
     # 按 source 分片验证（voice vs story）
     source_results = {}
-    by_source: dict[str, list[str]] = {}
-    for line in lines:
-        if not line.get("text"):
-            continue
-        src = line.get("source", "unknown")
-        if src != "archive":
-            by_source.setdefault(src, []).append(line["text"])
-
     for src, src_dialogues in by_source.items():
         if len(src_dialogues) >= MIN_SLICE_SIZE:
             result = _validate_against_dialogues(persona, src_dialogues)
@@ -1168,6 +1302,35 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
         phase_results, interlocutor_results, situation_results, source_results
     )
 
+    # 全局总分融合独立扩展维度（对话指纹 / 关系图谱语气），切片仍按六层规则评估避免小样本噪声
+    extended = _build_extended_checks(
+        persona,
+        all_dialogues,
+        Path(context_path).parent,
+        context_relations=context.get("annotated_relations")
+        if isinstance(context.get("annotated_relations"), list)
+        else None,
+    )
+    global_layers = {
+        "layer0": global_result["layer0_core_personality"],
+        "layer1": global_result["layer1_identity"],
+        "layer2": global_result["layer2_expression_style"],
+        "layer3": global_result["layer3_values"],
+        "layer4": global_result["layer4_relations"],
+        "layer5": global_result["layer5_boundaries"],
+    }
+    for ext_key in ("style_consistency", "relationship_tone"):
+        if ext_key in extended:
+            global_layers[ext_key] = extended[ext_key]
+    global_overall = _weighted_overall_score(global_layers)
+    global_scored = _scored_layers(global_layers)
+    global_result = {
+        **global_result,
+        "overall_score": round(global_overall, 1),
+        "scored_layers": global_scored,
+        "grade": (_score_to_grade(global_overall) if global_scored else "未评分 — 没有可自动验证的规则"),
+    }
+
     return {
         "mode": "contextual",
         "overall_score": global_result["overall_score"],
@@ -1185,6 +1348,7 @@ def validate_with_context(persona_path: str, context_path: str) -> dict:
         "interlocutors_tested": list(interlocutor_results.keys()),
         "situations_tested": list(situation_results.keys()),
         "sources_tested": list(source_results.keys()),
+        "extended_checks": extended,
     }
 
 
@@ -1559,37 +1723,56 @@ def main():
     parser.add_argument("--context-json", help="context.json 路径（语境化模式，替代 --dialogues）")
 
     parser.add_argument("--output", help="输出文件路径（默认 stdout）")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="严格模式：无可自动评分的规则或总分低于 60（D 级）时以退出码 1 结束",
+    )
 
     args = parser.parse_args()
 
     if not args.dialogues and not args.context_json:
-        import cli
-
         cli.fail_usage("请指定 --dialogues（传统模式）或 --context-json（语境化模式）")
 
     # 先确认必需输入可读，避免在解析完 persona 后才因路径写错而抛 traceback
-    import cli
-
     cli.require_input_file(args.persona, "persona.md")
 
     if args.context_json:
-        # 预校验：让路径写错 / 文件损坏得到一条可读错误，而不是 validate_with_context
-        # 内部抛出的裸 JSONDecodeError（validate_with_context 接收路径，保持签名不变）
+        # 预校验：让路径写错 / 文件损坏得到一条可读错误（退出码 2），而不是抛裸 traceback
         cli.load_input_json(args.context_json)
         result = validate_with_context(args.persona, args.context_json)
     else:
         cli.require_input_file(args.dialogues, "对话数据文件")
         if args.format == "prts-json":
-            # 预校验 JSON，避免 load_dialogues 抛裸的 JSONDecodeError
+            # 预校验 JSON 且要求顶层为对象（非法 JSON 退出码 2，中文 stderr 可读无 traceback）
             cli.load_input_json(args.dialogues)
         result = validate(args.persona, args.dialogues, args.format)
 
     text = json.dumps(result, ensure_ascii=False, indent=2)
+
+    # 运行期数据无效（如无可用对话）：退出码 1（不是 0！），且不覆盖已有 --output 文件
+    if result.get("error"):
+        cli.safe_print(text)
+        print(f"错误：{result['error']}", file=sys.stderr)
+        sys.exit(cli.EXIT_FAILURE)
+
     if args.output:
         atomic_write_text(args.output, text)
         print(f"验证报告已写入 {args.output}", file=sys.stderr)
     else:
-        print(text)
+        cli.safe_print(text)
+
+    if args.strict:
+        scored = result.get("scored_layers")
+        if scored is None and isinstance(result.get("global"), dict):
+            scored = result["global"].get("scored_layers")
+        score = float(result.get("overall_score") or 0)
+        if not scored:
+            print("错误：严格模式下没有可自动评分的 Persona 规则，不能判为验证通过", file=sys.stderr)
+            sys.exit(cli.EXIT_FAILURE)
+        if score < 60.0:
+            print(f"错误：严格模式下 Persona 一致性总分 {score} < 60（D 级，严重不一致）", file=sys.stderr)
+            sys.exit(cli.EXIT_FAILURE)
 
 
 if __name__ == "__main__":

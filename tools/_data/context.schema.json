@@ -20,12 +20,13 @@
     },
     "character": {
       "type": "string",
+      "minLength": 1,
       "description": "角色中文名"
     },
     "slug": {
       "type": "string",
-      "description": "角色拼音 slug",
-      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      "description": "角色拼音 slug（与 shared_utils.validate_slug / SLUG_RE 同一规则）",
+      "pattern": "^[a-z0-9][-a-z0-9]*$"
     },
     "source_url": {
       "type": "string",
@@ -37,22 +38,30 @@
     },
     "timeline": {
       "type": "array",
-      "description": "时间线事件列表",
+      "description": "时间线时期列表（由 load_timeline 从 knowledge.md 提取，id 与 context.phase 对齐）",
       "items": {
         "type": "object",
         "required": [
-          "event",
-          "phase"
+          "id",
+          "label"
         ],
         "properties": {
-          "event": {
-            "type": "string"
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "规范时期 id（如 babel、chernobog）"
           },
-          "phase": {
-            "type": "string"
+          "label": {
+            "type": "string",
+            "description": "中文时期标签（如 巴别塔时期）"
           },
-          "approximate": {
-            "type": "boolean"
+          "range": {
+            "type": "string",
+            "description": "年份范围（如 1090-1094）"
+          },
+          "summary": {
+            "type": "string",
+            "description": "时期摘要（可为空字符串）"
           }
         }
       }
@@ -188,7 +197,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "行唯一标识，格式如 V001/S001/A001",
+          "description": "行唯一标识，格式如 V000/S000/A000（从 0 起编号）",
           "pattern": "^[VSA]\\d{3,}$"
         },
         "text": {
@@ -207,6 +216,13 @@
         "source_detail": {
           "type": "string",
           "description": "来源详情（语音标题/场景名/档案段落）"
+        },
+        "narration": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "旁白/舞台动作描述文本"
         },
         "context": {
           "$ref": "#/$defs/lineContext"

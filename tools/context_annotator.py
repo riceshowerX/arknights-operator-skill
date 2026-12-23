@@ -31,7 +31,7 @@ import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 # 确保 tools 目录在 import 路径中
 _TOOLS_DIR = Path(__file__).parent
@@ -44,12 +44,15 @@ from constants import (
     PHASE_LABEL_MAP,
     PHASE_ORDER,
     PHASE_PATTERNS,
+    PHASE_SORT_INDEX,
     TIMELINE_RE,
     VOICE_INTERLOCUTOR_MAP,
     VOICE_SITUATION_MAP,
 )
 from shared_utils import (
+    InputFileError,
     atomic_write_json,
+    load_json_required,
     read_text_utf8,
     setup_logging,
     validate_context,
@@ -57,6 +60,9 @@ from shared_utils import (
 )
 
 logger = setup_logging("context_annotator")
+
+_VALID_PHASES = frozenset(PHASE_ORDER)
+_VALID_CONFIDENCE = frozenset({"high", "medium", "low", "unknown"})
 
 # 导入自动推断引擎（可选依赖：缺失时退化为基础时期推断）
 try:
@@ -77,9 +83,6 @@ except ImportError:
     HAS_PHASE_INFERRER = False
     PhaseProfile = None  # type: ignore[assignment,misc]
 
-# 自动推断缓存（使用 lru_cache 限制大小，避免重复查询 PRTS）
-from functools import lru_cache as _lru_cache
-
 # ──────────────────────────────────────────────
 # 安全工具（委托给 shared_utils）
 # ──────────────────────────────────────────────
@@ -96,19 +99,63 @@ def _validate_path(path: str) -> str:
 # ──────────────────────────────────────────────
 
 
+def _load_json_checked(path: str) -> dict[str, Any]:
+    """加载必需输入 JSON（带路径安全校验与退出码 2 的前置错误报告）"""
+    try:
+        safe_path = _validate_path(path)
+    except ValueError as exc:
+        import cli
+
+        cli.fail_usage(str(exc))
+    try:
+        data: dict[str, Any] = load_json_required(safe_path)
+        return data
+    except InputFileError as exc:
+        import cli
+
+        cli.fail_usage(str(exc))
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def load_operator_data(path: str) -> dict[str, Any]:
-    """加载 game_data_parser 的输出"""
-    safe_path = _validate_path(path)
-    data: dict[str, Any] = json.loads(read_text_utf8(safe_path))
-    return data
+    """加载 game_data_parser 的输出（顶层必须为 JSON 对象）"""
+    return _load_json_checked(path)
 
 
 def load_story_data(path: str) -> list[dict[str, Any]]:
-    """加载 story_extractor 的输出"""
-    safe_path = _validate_path(path)
-    data: dict[str, Any] = json.loads(read_text_utf8(safe_path))
-    dialogues: list[dict[str, Any]] = data.get("dialogues", [])
-    return dialogues
+    """加载 story_extractor 的输出（支持 ``{"dialogues": [...]}`` 或裸数组）。
+
+    损坏/类型不符属于输入前置错误，由 :func:`_load_json_checked` 统一以退出码 2 结束。
+    """
+    data = _load_json_checked(path)
+    dialogues = data.get("dialogues", [])
+    if dialogues is None:
+        return []
+    if not isinstance(dialogues, list):
+        import cli
+
+        cli.fail_usage(f"--story-json 的 dialogues 字段应为数组：{path}")
+    result: list[dict[str, Any]] = []
+    for item in dialogues:
+        if isinstance(item, dict):
+            result.append(item)
+    return result
+
+
+def _resolve_phase_label(label: str) -> str | None:
+    """把 knowledge.md 的中文时期标签解析为规范时期 id（优先最长匹配）"""
+    label = label.strip()
+    if label in PHASE_LABEL_MAP:
+        mapped: str = PHASE_LABEL_MAP[label]
+        return mapped
+    # 处理「巴别塔时期（内战）」这类带括号/补充说明的标签：取最长命中的已知键
+    for key in sorted(PHASE_LABEL_MAP, key=len, reverse=True):
+        if key in label:
+            found: str = PHASE_LABEL_MAP[key]
+            return found
+    if label in _VALID_PHASES:
+        return label
+    return None
 
 
 def load_timeline(knowledge_path: str | None) -> list[dict[str, Any]]:
@@ -116,16 +163,14 @@ def load_timeline(knowledge_path: str | None) -> list[dict[str, Any]]:
 
     使用 PHASE_LABEL_MAP 将中文时期标签（如"早期"、"巴别塔时期"）映射为
     规范化英文 id（如 "early"、"babel"），确保 timeline[].id 与
-    annotated_lines[].context.phase 值一致，使下游 temporal_slicer 的
-    跨期比较能正确匹配。
+    annotated_lines[].context.phase 值一致。
 
-    ``knowledge_path`` 为空、文件不存在或没有标准时间线格式时返回空列表：
-    时间线是角色特有信息，不能回填其他角色的默认分期。
+    修复点：
+    - 同一时期多个年份段合并为一条，不再产生重复 id；
+    - 忽略括号说明导致无法对齐 phase 的乱码 id（未识别的自定义标签跳过并告警）；
+    - start > end 自动纠正，结果按年份起点升序排列。
 
-    knowledge.md 是**可选**输入（pipeline 的设计是「不存在时照常标注，仅
-    timeline 为空」），因此这里对「读不出来」一律降级为空 + 告警，而不是
-    让整个 annotate 步骤在做完昂贵工作后崩掉。旧实现只捕获 FileNotFoundError，
-    路径不在白名单（ValueError）或文件不可读/是目录（OSError）都会抛 traceback。
+    ``knowledge_path`` 为空、文件不存在或没有标准时间线格式时返回空列表。
     """
     if not knowledge_path:
         return []
@@ -138,14 +183,36 @@ def load_timeline(knowledge_path: str | None) -> list[dict[str, Any]]:
         logger.warning("knowledge.md 不可用（%s），不加载时间线：%s", knowledge_path, exc)
         return []
 
-    timeline: list[dict[str, Any]] = []
+    merged: dict[str, dict[str, Any]] = {}
     for match in TIMELINE_RE.finditer(text):
-        label = match.group(3).strip()
-        # 通过 PHASE_LABEL_MAP 将中文标签映射为英文 id
-        phase_id = PHASE_LABEL_MAP.get(label, label.replace(" ", "_").lower())
-        timeline.append({"id": phase_id, "label": label, "range": f"{match.group(1)}-{match.group(2)}", "summary": ""})
+        raw_label = match.group(3).strip()
+        phase_id = _resolve_phase_label(raw_label)
+        if not phase_id or phase_id == "unknown":
+            logger.warning("时间线标签 %r 未映射到已知时期 id，已跳过该条", raw_label)
+            continue
+        start, end = int(match.group(1)), int(match.group(2))
+        if start > end:
+            start, end = end, start
+        if phase_id in merged:
+            item = merged[phase_id]
+            old_start, old_end = (int(x) for x in str(item["range"]).split("-", 1))
+            item["range"] = f"{min(start, old_start)}-{max(end, old_end)}"
+            if raw_label not in str(item["label"]):
+                item["label"] = f"{item['label']} / {raw_label}"
+        else:
+            merged[phase_id] = {
+                "id": phase_id,
+                "label": raw_label,
+                "range": f"{start}-{end}",
+                "summary": "",
+            }
 
-    return timeline
+    def _sort_key(item: dict[str, Any]) -> tuple[int, int]:
+        pid = str(item["id"])
+        start_s = str(item["range"]).split("-", 1)[0]
+        return (PHASE_SORT_INDEX.get(pid, len(PHASE_ORDER)), int(start_s) if start_s.isdigit() else 0)
+
+    return sorted(merged.values(), key=_sort_key)
 
 
 # ──────────────────────────────────────────────
@@ -185,7 +252,7 @@ def _infer_line_phase(
         matched = [kw for kw in keywords if kw in text]
         if matched:
             return phase_id, f"本地关键词匹配: {', '.join(matched)}", "medium", "line"
-    if default_phase and default_phase != "unknown":
+    if default_phase and default_phase in _VALID_PHASES:
         return default_phase, f"默认时期({default_phase})", "low", "prior"
     return "unknown", "所有推断方法均失败", "low", "prior"
 
@@ -209,12 +276,12 @@ def annotate_voice_line(
     title = line.get("label") or line.get("title", "")
     text = line.get("text", "")
 
-    # 推断对话对象：标题映射优先，仅标题未命中时才从内容推断称呼
+    # 推断对话对象：标题映射优先（长键优先防前缀抢占），标题已显式映射为 None 时不回退内容
     interlocutor = None
     title_matched = False
-    for key, val in VOICE_INTERLOCUTOR_MAP.items():
+    for key in sorted(VOICE_INTERLOCUTOR_MAP, key=len, reverse=True):
         if key in title:
-            interlocutor = val
+            interlocutor = VOICE_INTERLOCUTOR_MAP[key]
             title_matched = True
             break
     if not title_matched:
@@ -255,40 +322,72 @@ def annotate_voice_line(
     return result
 
 
+def _normalize_narration(value: Any) -> list[str]:
+    """把旁白字段规范化为字符串数组（兼容历史 story.json 里误存的字符串化 JSON 数组）"""
+    if isinstance(value, list):
+        return [str(v).strip() for v in value if v is not None and str(v).strip()]
+    if isinstance(value, str):
+        s = value.strip()
+        if not s:
+            return []
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, list):
+                return [str(v).strip() for v in parsed if v is not None and str(v).strip()]
+        return [s]
+    return []
+
+
 def annotate_story_line(
     line: dict[str, Any], index: int, default_phase: str = "unknown", profile: Any = None
 ) -> dict[str, Any]:
     """标注单条剧情对话行
 
-    剧情行自带 ``phase``（story_extractor 依据章节/场景推断）时以元数据为准，
-    否则和语音行走同一套多证据融合，避免剧情行一律 unknown 变成不可复核的黑盒。
+    剧情行自带合法 ``phase``（story_extractor 依据章节/场景推断）时以元数据为准
+    （默认 high 置信度；若上游显式携带合法 phase_confidence 则透传）；
+    非法或 unknown 时期回退到统一多证据融合。
     """
-    metadata_phase = line.get("phase", "unknown")
-    text = line.get("text", "")
-    if metadata_phase and metadata_phase != "unknown":
+    raw_meta_phase = line.get("phase", "unknown")
+    metadata_phase = str(raw_meta_phase) if isinstance(raw_meta_phase, str) else "unknown"
+    text = line.get("text", "") if isinstance(line.get("text", ""), str) else str(line.get("text", "") or "")
+    interlocutor = line.get("reply_to") if isinstance(line.get("reply_to"), str) else None
+
+    if metadata_phase in _VALID_PHASES:
         phase = metadata_phase
-        phase_source = "剧情元数据(story_extractor)"
-        phase_confidence = "high"
+        phase_source = str(line.get("phase_source") or "剧情元数据(story_extractor)")
+        conf = line.get("phase_confidence")
+        phase_confidence = str(conf) if isinstance(conf, str) and conf in _VALID_CONFIDENCE else "high"
         phase_scope = "line"
     else:
         phase, phase_source, phase_confidence, phase_scope = _infer_line_phase(text, default_phase, None, profile)
+
+    raw_sit = line.get("situation_type")
+    situation = (
+        raw_sit
+        if isinstance(raw_sit, str) and raw_sit
+        else classify_situation_v2(str(line.get("scene", "") or ""), text, interlocutor)
+    )
+    scene = str(line.get("scene", "") or "")
 
     result = {
         "id": f"S{index:03d}",
         "text": text,
         "source": "story",
-        "source_detail": line.get("scene", ""),
+        "source_detail": scene,
         "context": {
             "phase": phase,
             "phase_source": phase_source,
             "phase_confidence": phase_confidence,
             "phase_scope": phase_scope,
-            "scene": line.get("scene", ""),
-            "interlocutor": line.get("reply_to"),
+            "scene": scene,
+            "interlocutor": interlocutor,
             "preceding_event": "",
-            "situation_type": line.get("situation_type", "casual"),
+            "situation_type": situation,
         },
-        "narration": line.get("narration", []),
+        "narration": _normalize_narration(line.get("narration")),
         "speech_acts": [],
         "emotion": {},
     }
@@ -299,7 +398,7 @@ def annotate_story_line(
 
 
 def annotate_archive_text(archive_text: str, index: int) -> dict[str, Any]:
-    """标注档案段落（作为背景知识，不参与对话分析）"""
+    """标注档案段落（作为背景知识，不参与时期/情境/对话对象分布统计）"""
     return {
         "id": f"A{index:03d}",
         "text": archive_text,
@@ -307,11 +406,15 @@ def annotate_archive_text(archive_text: str, index: int) -> dict[str, Any]:
         "source_detail": f"档案#{index + 1}",
         "context": {
             "phase": "unknown",
+            "phase_source": "档案背景",
+            "phase_confidence": "unknown",
+            "phase_scope": "prior",
             "scene": "档案",
             "interlocutor": None,
             "preceding_event": "",
             "situation_type": "casual",
         },
+        "narration": [],
         "speech_acts": [],
         "emotion": {},
     }
@@ -321,15 +424,18 @@ def annotate_archive_text(archive_text: str, index: int) -> dict[str, Any]:
 # 场景分类增强（升级新增）
 # ──────────────────────────────────────────────
 
-# 内容级场景关键词
-_CONTENT_SITUATION_KEYWORDS = {
-    "battle": ["战斗", "出击", "敌人", "进攻", "防守", "战场", "武器", "源石技艺"],
-    "intimate": ["休息", "夜晚", "安静", "星空", "月光", "独处", "私密"],
-    "farewell": ["告别", "再见", "离开", "永别", "最后一面", "送别"],
-    "confrontation": ["对峙", "质问", "背叛", "敌人", "对立", "冲突"],
-    "comfort": ["安慰", "别怕", "没事", "我在", "陪伴", "守护"],
-    "reflection": ["回忆", "过去", "曾经", "记忆", "往事", "思考"],
+# 内容级场景关键词（统一使用 SITUATION_KEYWORDS 规范标签体系 + casual，消除
+# battle/confrontation/confront 三套同义桶分裂的情况）
+_CONTENT_SITUATION_KEYWORDS: dict[str, list[str]] = {
+    "confront": ["战斗", "敌人", "对峙", "质问", "背叛", "对立", "冲突", "交战", "防线"],
+    "command": ["出击", "进攻", "防守", "命令", "执行", "集合", "全员", "立刻出发"],
+    "comfort": ["安慰", "别怕", "没事", "我在", "陪伴", "守护", "没关系"],
+    "casual": ["休息", "夜晚", "安静", "星空", "月光", "独处", "日常", "闲聊", "轻松"],
+    "reminisce": ["回忆", "过去", "曾经", "记忆", "往事", "以前"],
+    "decide": ["决定", "必须", "抉择", "选择", "只能如此", "别无选择"],
 }
+
+_SITUATION_PRIORITY = ("confront", "command", "comfort", "reminisce", "decide", "casual")
 
 
 def classify_situation_v2(
@@ -337,14 +443,15 @@ def classify_situation_v2(
     text: str,
     interlocutor: str | None = None,
 ) -> str:
-    """多信号场景分类
+    """多信号场景分类（加权投票，统一使用 SITUATION_KEYWORDS 六类标签 + casual）
 
-    信号源：
-    1. 语音标题关键词（现有 VOICE_SITUATION_MAP）
-    2. 对话内容情感（新增）
-    3. 对话对象（新增）
+    信号与权重：
+    - 语音标题（VOICE_SITUATION_MAP）：权重 2
+    - 内容关键词（命中关键词最多的标签）：权重 2
+    - 对话对象（博士→casual，敌人/整合运动→confront）：权重 1
 
-    使用多数投票融合多信号。
+    各标签累加权重后取最高分；平票按（标题/内容信号中最早出现的标签）→固定标签顺序裁决，
+    不再出现「标题命中就无视内容直接返回」的一票否决，且不会把 title 之外的票数漏算。
 
     Args:
         title: 语音标题
@@ -352,17 +459,29 @@ def classify_situation_v2(
         interlocutor: 对话对象
 
     Returns:
-        场景类型字符串
+        场景类型字符串（confront / command / comfort / reminisce / decide / casual）
     """
-    signals: dict[str, str] = {}
+    from collections import Counter
 
-    # 信号 1：标题匹配（现有逻辑）
+    title = str(title or "")
+    text = str(text or "")
+    votes: dict[str, int] = Counter()
+    # 记录每个标签出现的优先级序号（用于平票时确定性裁决）
+    rank_order: dict[str, int] = {}
+    next_rank = 0
+
+    def _record(sig_label: str, weight: int) -> None:
+        nonlocal next_rank
+        votes[sig_label] += weight
+        if sig_label not in rank_order:
+            rank_order[sig_label] = next_rank
+            next_rank += 1
+
     for key, sit_type in VOICE_SITUATION_MAP:
         if key in title:
-            signals["title"] = sit_type
+            _record(sit_type, 2)
             break
 
-    # 信号 2：内容关键词
     content_scores: dict[str, int] = {}
     for sit_type, keywords in _CONTENT_SITUATION_KEYWORDS.items():
         score = sum(1 for kw in keywords if kw in text)
@@ -370,27 +489,22 @@ def classify_situation_v2(
             content_scores[sit_type] = score
 
     if content_scores:
-        best_content_sit = max(content_scores, key=cast(Callable[[str], int], content_scores.get))
-        signals["content"] = best_content_sit
+        best_content_sit = min(
+            content_scores,
+            key=lambda s: (-content_scores[s], _SITUATION_PRIORITY.index(s) if s in _SITUATION_PRIORITY else 99),
+        )
+        _record(best_content_sit, 2)
 
-    # 信号 3：对话对象
     if interlocutor:
-        if interlocutor in ["博士", "Doctor"]:
-            signals["interlocutor"] = "trust"  # 对博士通常是信任场景
-        elif interlocutor in ["敌人", "整合运动"]:
-            signals["interlocutor"] = "confrontation"
+        if interlocutor in ("博士", "Doctor"):
+            _record("casual", 1)
+        elif interlocutor in ("敌人", "整合运动"):
+            _record("confront", 1)
 
-    # 融合：多数投票
-    if signals:
-        from collections import Counter
+    if not votes:
+        return "casual"
 
-        vote_counts = Counter(signals.values())
-        # 标题信号权重更高
-        if "title" in signals:
-            return signals["title"]
-        return vote_counts.most_common(1)[0][0]
-
-    return "casual"
+    return min(votes, key=lambda s: (-votes[s], rank_order.get(s, 99)))
 
 
 # ──────────────────────────────────────────────
@@ -402,33 +516,36 @@ def infer_interlocutor_from_content(
     text: str,
     known_characters: list[str] | None = None,
 ) -> str | None:
-    """从对话内容推断说话对象
+    """从对话内容推断说话对象（只认明确称呼/身份句，忽略顺带提及）
 
     线索：
-    - 直接称呼："博士，你来了" → 对象是博士
-    - 第二人称 + 已知角色名
+    - 句首称呼："博士，你来了" / "博士！你看" → 博士
+    - 句末称呼："我等你很久了，博士。" / "你好，博士" → 博士
+    - 身份确认："你就是博士"
 
-    Args:
-        text: 对话文本
-        known_characters: 已知角色名列表
-
-    Returns:
-        推断的对话对象，或 None
+    修复点：
+    - 单字符英文名（如 ``W``）也可识别（加 ASCII 词边界防止误切英文单词）；
+    - ``re.escape`` 转义角色名，含括号/正则元字符的名字不再抛 re.error；
+    - 支持感叹号称呼（``博士！``）与无句末标点称呼（``你好，博士``）；
+    - 长名字优先匹配。
     """
+    if not isinstance(text, str) or not text:
+        return None
     if known_characters is None:
         known_characters = ["博士", "Doctor", "凯尔希", "阿米娅", "W", "特雷西斯"]
 
-    for char in known_characters:
-        if char in text and len(char) >= 2:
-            # 只认明确的称呼/身份句，避免把「你啊，阿米娅身上的那个」
-            # 「你和凯尔希在这里」这类只是提到名字的句子误判为对话对象
-            patterns = [
-                rf"^{char}[，,]",  # 句首称呼："博士，你来了"
-                rf"[，,]\s*{char}[。！？!?]",  # 句末称呼："我等你很久了，博士。"
-                rf"(?:你|您)(?:是|就是|便是|想必是|一定是)\s*{char}",  # "你就是博士"
-            ]
-            if any(re.search(p, text) for p in patterns):
-                return char
+    ordered_chars = sorted((c for c in known_characters if isinstance(c, str) and c), key=len, reverse=True)
+    for char in ordered_chars:
+        esc = re.escape(char)
+        if char.isascii() and len(char) == 1:
+            esc = rf"(?<![A-Za-z0-9]){esc}(?![A-Za-z0-9])"
+        patterns = [
+            rf"(?:^|[\n])\s*{esc}(?=[，,：:！!。?？])",  # 句首称呼："博士，..." / "博士！..."
+            rf"[，,]\s*{esc}(?=$|[\s。！？!?，,～~])",  # 逗号后称呼："我等你很久了，博士。"
+            rf"(?:你|您)(?:是|就是|便是|想必是|一定是)\s*{esc}",  # "你就是博士"
+        ]
+        if any(re.search(p, text) for p in patterns):
+            return char
 
     return None
 
@@ -513,50 +630,53 @@ def _review_low_confidence_lines(
 # ──────────────────────────────────────────────
 
 
-@_lru_cache(maxsize=128)
-def _infer_phase_cached(operator_name: str) -> str:
-    """通过 phase_inferrer 推断干员默认时期（带 LRU 缓存）
-
-    仅缓存 operator_name → phase 字符串，避免存储完整 PhaseInferenceResult。
-    缓存上限 128 条，超出时淘汰最久未使用的条目。
-    """
-    if not HAS_PHASE_INFERRER:
+def _query_default_phase(operator_name: str) -> str:
+    """通过 phase_inferrer 查询干员默认时期（不写全局常量表，也不做负缓存）"""
+    if not operator_name or not HAS_PHASE_INFERRER:
         return "unknown"
     result = infer_default_phase_for_operator(operator_name)
-    if result.phase != "unknown":
-        OPERATOR_DEFAULT_PHASE[operator_name] = result.phase
-        logger.info(
-            "自动推断: %s → %s (来源: %s, 置信度: %s)", operator_name, result.phase, result.source, result.confidence
-        )
-    phase: str = result.phase
+    phase: str = str(result.phase)
+    if phase != "unknown":
+        logger.info("自动推断: %s → %s (来源: %s, 置信度: %s)", operator_name, phase, result.source, result.confidence)
     return phase
+
+
+def _infer_phase_cached(operator_name: str) -> str:
+    """委托给 :func:`_query_default_phase`（保留历史函数名供外部 monkeypatch）。
+
+    注意：不再用 lru_cache 缓存 ``"unknown"``，也不改写 ``OPERATOR_DEFAULT_PHASE``，
+    避免一次网络瞬断的 unknown 或推断结果污染后续所有角色调用。
+    """
+    return _query_default_phase(operator_name)
 
 
 def _get_default_phase(operator_name: str, operator_data: dict[str, Any] | None = None) -> str:
     """获取干员的默认时期
 
     推断优先级：
-    1. OPERATOR_DEFAULT_PHASE 缓存（快速路径，离线可用）
+    1. OPERATOR_DEFAULT_PHASE 内置预设表（只读，不修改模块常量）
     2. operator_data 的所属势力（本地映射，离线可用，不联网）
-    3. phase_inferrer 自动推断（PRTS 分类标签 + 内容聚类，带 lru_cache）
+    3. phase_inferrer 自动推断（PRTS 分类标签；失败的 unknown 不缓存，避免瞬断后永久毒化）
 
     Args:
         operator_name: 干员中文名
         operator_data: game_data_parser 输出；提供时先用阵营做本地推断，
             避免离线环境下退化成 unknown（或为了查分类而发网络请求）
     """
-    # 快速路径：已有缓存
+    operator_name = (operator_name or "").strip()
+    if not operator_name:
+        return "unknown"
+
     if operator_name in OPERATOR_DEFAULT_PHASE:
-        cached_phase: str = OPERATOR_DEFAULT_PHASE[operator_name]
-        return cached_phase
+        cached: str = OPERATOR_DEFAULT_PHASE[operator_name]
+        return cached
 
     # 本地阵营推断：不依赖网络，优先级高于联网查分类标签
     if operator_data and HAS_PHASE_INFERRER:
         faction = str(operator_data.get("faction", "") or operator_data.get("所属势力", ""))
         faction_result = infer_phase_from_faction(faction)
-        if faction_result:
+        if faction_result and faction_result.phase != "unknown":
             inferred_phase = str(faction_result.phase)
-            OPERATOR_DEFAULT_PHASE[operator_name] = inferred_phase
             logger.info(
                 "本地推断: %s → %s (来源: %s, 置信度: %s)",
                 operator_name,
@@ -566,7 +686,6 @@ def _get_default_phase(operator_name: str, operator_data: dict[str, Any] | None 
             )
             return inferred_phase
 
-    # 自动推断（带 lru_cache，上限 128 条）
     return _infer_phase_cached(operator_name)
 
 
@@ -576,12 +695,26 @@ def build_context_json(
     timeline: list[dict[str, Any]],
     interactive: bool = False,
 ) -> dict[str, Any]:
-    """构建完整的 context.json"""
+    """构建完整的 context.json
+
+    统计口径说明：``total_lines`` 与 ``source_distribution`` 统计全部行（含档案），
+    而 ``phase_*``、``situation_distribution``、``interlocutor_distribution``
+    均只统计实际对话行（voice + story），避免档案稀释分布比例。
+    """
+    from game_data_parser import to_slug
+
     annotated_lines = []
     inference_results = []  # 推断记录，用于生成报告
 
     # 确定语音行的默认时期（自动推断）
-    operator_name = operator_data.get("name_zh") or operator_data.get("name", "")
+    operator_name = operator_data.get("name_zh") or operator_data.get("name", "") or ""
+    operator_name = str(operator_name).strip()
+    raw_slug = operator_data.get("slug")
+    slug = (
+        str(raw_slug).strip()
+        if isinstance(raw_slug, str) and raw_slug.strip()
+        else (to_slug(operator_name) if operator_name else "")
+    )
     default_phase = _get_default_phase(operator_name, operator_data)
 
     # 角色级时期档案：档案时间线 + 现时锚点，用于语音行的语料归属
@@ -597,11 +730,16 @@ def build_context_json(
                 "→".join(phase_profile.candidates) or "-",
             )
 
+    raw_voice = operator_data.get("voice_lines") or []
+    voice_list = [vl for vl in raw_voice if isinstance(vl, dict)] if isinstance(raw_voice, list) else []
+    raw_archives = operator_data.get("archives") or []
+    archive_list = list(raw_archives) if isinstance(raw_archives, list) else []
+
     # 收集所有语音行文本，用于内容聚类 fallback
-    voice_texts = [vl.get("text", "") for vl in operator_data.get("voice_lines", [])]
+    voice_texts = [str(vl.get("text", "") or "") for vl in voice_list]
 
     # 1. 标注语音
-    for i, vl in enumerate(operator_data.get("voice_lines", [])):
+    for i, vl in enumerate(voice_list):
         result = annotate_voice_line(vl, i, default_phase, voice_texts, phase_profile)
         annotated_lines.append(result)
         inference_results.append(
@@ -617,7 +755,7 @@ def build_context_json(
     story_idx = 0
     for story_data in story_data_list:
         for line in story_data:
-            if line.get("is_target"):
+            if isinstance(line, dict) and line.get("is_target"):
                 result = annotate_story_line(line, story_idx, default_phase, phase_profile)
                 annotated_lines.append(result)
                 inference_results.append(
@@ -631,10 +769,10 @@ def build_context_json(
                 story_idx += 1
 
     # 3. 标注档案段落
-    for i, archive in enumerate(operator_data.get("archives", [])):
+    for i, archive in enumerate(archive_list):
         text = archive.get("text", "") if isinstance(archive, dict) else str(archive)
         if text:
-            annotated_lines.append(annotate_archive_text(text, i))
+            annotated_lines.append(annotate_archive_text(str(text), i))
 
     # 2b. 交互式复核（仅 --interactive 传入时由 CLI 调用；此处不读取 stdin）
     if interactive:
@@ -675,12 +813,13 @@ def build_context_json(
             source_key = source_key.split(":")[0].split("[")[0].strip() or "unknown"
             phase_source_dist[source_key] = phase_source_dist.get(source_key, 0) + 1
 
-        sit = line["context"]["situation_type"]
-        situation_dist[sit] = situation_dist.get(sit, 0) + 1
+        if line["source"] != "archive":  # 情境与对话对象分布同样只统计对话行
+            sit = line["context"]["situation_type"]
+            situation_dist[sit] = situation_dist.get(sit, 0) + 1
 
-        # 对话对象分布（P1-4 生产者侧：data_injector 的 --section context 需要）
-        interlocutor = line["context"].get("interlocutor") or "unknown"
-        interlocutor_dist[interlocutor] = interlocutor_dist.get(interlocutor, 0) + 1
+            # 对话对象分布（P1-4 生产者侧：data_injector 的 --section context 需要）
+            interlocutor = line["context"].get("interlocutor") or "unknown"
+            interlocutor_dist[interlocutor] = interlocutor_dist.get(interlocutor, 0) + 1
 
     # 时期按 PHASE_ORDER 排序输出，便于人工对照时间轴
     ordered_phase_dist = {p: phase_dist[p] for p in PHASE_ORDER if p in phase_dist}
@@ -692,9 +831,9 @@ def build_context_json(
     inference_report = generate_inference_report(inference_results) if HAS_PHASE_INFERRER else None
 
     return {
-        "character": operator_data.get("name_zh") or operator_data.get("name", ""),
-        "slug": operator_data.get("slug", ""),
-        "source_url": operator_data.get("source_url", ""),
+        "character": operator_name,
+        "slug": slug,
+        "source_url": operator_data.get("source_url", "") or "",
         "page_type": operator_data.get("page_type", ""),
         "timeline": timeline,
         "phase_profile": phase_profile.to_dict() if phase_profile is not None else None,
@@ -724,6 +863,9 @@ def build_context_json(
 
 
 def main() -> None:
+    import cli
+
+    cli.require_assets()
     parser = argparse.ArgumentParser(description="语境标注器")
     parser.add_argument("--operator-json", required=True, help="game_data_parser 的输出 JSON 路径")
     parser.add_argument(
@@ -741,15 +883,22 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    # 若上游 game_data_parser 落盘的是带 error 的失败结果（非严格遗留文件），不能当成正常输入
     operator_data = load_operator_data(args.operator_json)
+    if operator_data.get("error") and not (operator_data.get("voice_lines") or operator_data.get("archives")):
+        cli.fail_usage(f"operator_data 记录了解析失败（{operator_data.get('error')}），请先成功执行 game_data_parser")
+
+    operator_name = str(operator_data.get("name_zh") or operator_data.get("name") or "").strip()
+    if not operator_name:
+        cli.fail_usage("operator_data 缺少非空角色名（name_zh / name）")
+    operator_data["name_zh"] = operator_name
+
     story_data_list = [load_story_data(p) for p in args.story_json]
     timeline = load_timeline(args.knowledge_md)
 
     context = build_context_json(operator_data, story_data_list, timeline, interactive=args.interactive)
 
     # 清理内部字段（不输出到最终 JSON）
-    # 三者必须一起 pop：_inference_scope 曾被漏掉，导致它随 context.json 落盘
-    # （随包两个档案共 84 行泄漏），既污染 schema 又让下游误当成正式字段。
     for line in context["annotated_lines"]:
         line.pop("_inference_source", None)
         line.pop("_inference_confidence", None)
@@ -758,16 +907,40 @@ def main() -> None:
     # 添加 schema 版本号
     context["schema_version"] = "1.1.0"
 
-    # 写入前进行 schema 校验
+    # 空语料防线：0 行 annotated_lines 说明输入没有任何可用语音/剧情/档案，不能报假成功
+    if not context["annotated_lines"]:
+        cli.safe_print(
+            "错误：未标注到任何有效语料行（voice / story / archive 均为空），已拒绝生成空壳 context.json",
+            file=sys.stderr,
+        )
+        err_payload = {
+            "success": False,
+            "error": "没有可用的对话或档案语料",
+            "output": args.output,
+        }
+        cli.safe_print(json.dumps(err_payload, ensure_ascii=False, indent=2))
+        cli.finish(err_payload)
+
+    # 写入前进行 schema 校验：失败则不写盘（避免留下坏文件误导下游 --resume 或手工使用）
     validation_errors = validate_context(context)
     if validation_errors:
         for err in validation_errors:
-            print(f"schema 验证错误: {err}", file=sys.stderr)
-        print(f"警告：context.json 存在 {len(validation_errors)} 项 schema 验证错误", file=sys.stderr)
+            cli.safe_print(f"schema 验证错误: {err}", file=sys.stderr)
+        err_payload = {
+            "success": False,
+            "error": f"context.json 未通过 schema 校验（{len(validation_errors)} 项错误）",
+            "validation_errors": validation_errors,
+        }
+        cli.safe_print(json.dumps(err_payload, ensure_ascii=False, indent=2))
+        cli.finish(err_payload)
 
-    atomic_write_json(args.output, context)
+    try:
+        safe_output = _validate_path(args.output)
+    except ValueError as exc:
+        cli.fail_usage(str(exc))
+    atomic_write_json(safe_output, context)
 
-    output_summary = {
+    output_summary: dict[str, Any] = {
         "success": True,
         "total_lines": context["stats"]["total_lines"],
         "source_distribution": context["stats"]["source_distribution"],
@@ -786,7 +959,7 @@ def main() -> None:
         if report["suggestions"]:
             output_summary["inference_suggestions"] = report["suggestions"]
 
-    print(json.dumps(output_summary, ensure_ascii=False))
+    cli.safe_print(json.dumps(output_summary, ensure_ascii=False))
 
 
 if __name__ == "__main__":

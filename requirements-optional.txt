@@ -2,7 +2,8 @@
 # 安装方式：pip install -r requirements-optional.txt  或  pip install ".[full]"
 #
 # 运行期零必需第三方依赖：所有核心功能均使用 Python 3.10+ 标准库实现。
-# - pypinyin（可选）：当角色中文名不在 tools/_data/pinyin_map.json 中时，
-#   用作「中文名 → 拼音 slug」的兜底；不安装时会退化到哈希 slug（op-<sha1>）。
+# - pypinyin（可选）：仅供下游扩展或维护拼音映射表时使用。
+#   自 v3.8.2 起核心 to_slug 已内置 GB2312 全量 6763 汉字映射（tools/_pinyin_chars.py），
+#   运行时不导入也不依赖 pypinyin——安装与否生成的 slug 结果完全一致。
 # - HTTP 请求使用 urllib.request，无需 requests
 pypinyin>=0.51.0

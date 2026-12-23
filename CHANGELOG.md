@@ -120,6 +120,67 @@
 
 ---
 
+## [3.8.2] — 2026-12-23
+
+两轮全量代码审查与修复汇总发布版本：第一轮修复 22 个生产/数据/测试文件中的缺陷，第二轮解除原报告列出的
+全部 7 项「刻意保留的设计边界」，并补充发现并修复了一批数据与计分实锤 bug。
+生产代码 `tools/` 保持**零第三方运行时依赖**（`pypinyin` 仍为可选 extra，核心功能不再依赖它是否安装）。
+
+### Added
+- **`pipeline.py` 新增 `--allow-incomplete` / `PipelineConfig.allow_incomplete`**：默认完整流水线（`full`）在
+  `knowledge.md` / `persona.md` 尚未由 AI 生成时明确返回未完成（非 0 退出码），打印下一步生成指引并把
+  `meta.json` 标记为 `delivery_status: "pending_ai_draft"`；显式传 `--allow-incomplete` 才允许仅以骨架结束。
+- **`tools/_pinyin_chars.py`（新增内置数据模块）**：固化 GB2312 全量 6763 个汉字的无声调拼音表与常见多音词组映射，
+  随 wheel/sdist 自动分发，运行时纯标准库解析。
+- **回归测试**：新增 `tests/test_audit_fixes_v382.py`（20 项）与 `tests/test_audit_fixes_v382_round2.py`（18 项），
+  并扩充 `test_regression_v360.py` / `test_regression_v362.py`（各净增 1 项），全量测试由原 669 项提升至 **709 项**。
+
+### Changed
+- **`LAYER_WEIGHTS` 与 `overall_score` 综合评分**：六层核心权重保持原比例，新增 `style_consistency`（0.15）与
+  `relationship_tone`（0.05）两个独立量化维度；仅在对应产物存在且检查未跳过时并入全局 `overall_score`，
+  按实际可用层权重自动归一化（扩展产物缺失时六层结果与原算法一致）。`_layer_has_testable_rules` 统一识别
+  `skipped=True`。
+- **`canon_checker.load_sources`**：默认遇到缺失或非普通文件直接抛出 `FileNotFoundError`，不再静默丢弃来源继续出报告；
+  确需容错时显式传 `skip_missing=True`。CLI 预检仍输出中文提示并以退出码 2 结束。
+- **`to_slug` 拼音 slug 完全确定性**：运行时不再导入 `pypinyin`，改为「完整词组表精确匹配 → 词组最长匹配 + 内置汉字表转写
+  （含多音词组修正）→ NFKD 拉丁字母规范化 / 生僻文字码位 token → 纯符号 sha1 兜底」，装/未装 `pypinyin` 结果逐字节一致。
+- **根 `SKILL.md` frontmatter 符合官方 Skill 规范**：非标准顶层键 `version` / `argument-hint` / `user-invocable` 收进
+  `metadata`（值均为字符串），版本更新为 `"3.8.2"`，通过官方 `quick_validate.py` 校验。
+- **版本号**：`pyproject.toml`、`SKILL.md` metadata、`README.md`、`README_EN.md`、`AGENTS.md` 同步升至 `3.8.2`。
+
+### Fixed
+- **话语行为内建 fallback 规则漏两类（7 种 → 9 种）**：`_SPEECH_ACT_RULES_BUILTIN` 补齐 `directive`（命令/指令，2 条）与
+  `threat`（威胁/挑衅，3 条）规则，与 `speech_act_rules.json` 及 `ACT_TYPE_LABELS` 的 9 种类型对齐；资产 JSON 缺失时不再漏标。
+  `SKILL.md` 文案同步更正为 9 种。
+- **关系名库与别名错配**（`operator_db.json` 与内建名库同步修正）：
+  - `迷迭香` 的 `en` 由错误的 `"Rosa"` 改为 `"Rosmontis"`，`race` 由 `"斐迪亚"` 改为 `"菲林"`；
+  - `"Rosa"` 别名原错指 `迷迭香`，修正指向 `早露`（Роса 拉丁转写），并补 `Poca` / `Роса` / `Rosmontis` 别名与 `早露` 正名；
+  - `W` 的 `en` 由异格代号 `"Wiš'adel"` 改为 `"W"`，`"Wiš'adel"` 别名与 `维什戴尔` 保持一致；
+  - `operators` 中英文键 `"Logos"` 规范为中文正名 `"逻各斯"`，`aliases["Logos"]` 指向 `"逻各斯"`。
+- **关系实体抽取与归一化缺陷**：
+  - `兄长` / `小兔子` / `老女人` / `魔王` 等泛化称谓不再参与正文子串自动抽取（避免「她的兄长」误抽为特雷西斯），
+    保留 `normalize_name` 显式查询能力；
+  - `normalize_name` 增加非字符串/空串防御、别名大小写不敏感查找与链式跟随环检测（防死循环）；
+  - Aho-Corasick 自动机缓存键纳入别名目标值（修复同键不同值串缓存），并增加缓存容量上限；
+  - `relationship_graph.json` 报告内嵌完整 `annotated_relations`（自包含产物），`data_injector` 的 `relationships`
+    段优先消费它并回退 `context.json`；
+  - 传统模式 `--input` 缺失文件与显式 `--operator-db` 路径错误统一走 `cli.require_input_file`（中文报错 + 退出码 2，无裸 traceback）。
+- **Persona 计分失真修复**：
+  - `validate_layer5_taboos`：同一禁忌的多个关键词在同一条台词命中只计一次违规，计分改为与 Layer 0/1/3/4 一致的
+    规则通过率口径（不再按命中次数扣 10 分导致一句话扣穿到 0）；
+  - `validate_layer2_style`：口头禅/高频词未出现记为中性 `not_observed`（不再因「这段没说口头禅」扣分），高频词按频次/行占比
+    评估；无有效计分项时 `score=None` 而非 0 分；
+  - `validate_style_consistency` / `validate_relationship_tone` 跳过或无可计分指标时返回 `score=None` + `skipped=True` /
+    `testable_checks=0`，不再虚报 100 分进入总分。
+- **流水线断点续传误判**：`STEP_ARTIFACTS["write"]` 增加 `knowledge.md` 与 `persona.md`（非空），`--resume` 不再把
+  仅有骨架的目录判为 write 已完成。
+- **Prompt 文案**：`tools/_prompts/persona_builder.md` 示例中的旧别名 `console` 更正为规范名 `comfort`。
+- **第一轮修复要点（随 3.8.2 一并发布）**：统一行 ID 为 `V000` 起的字符串、第 8 章归属 `chernobog`、第 9 章 `resurrected`、
+  `BB-` 活动映射 `babel`、`context.schema.json` 的 `timeline` 与行 ID 对齐代码实际输出、`--strict` 严格拦截低分与缺失校验报告、
+  `data_injector` / `skill_writer` / `version_manager` / `phase_inferrer` / `temporal_slicer` 等模块的边界与并发/原子写修复。
+
+---
+
 ## [3.8.1] — 2026-12-16
 
 主题：**修掉 3.8.0 发布后让两条 CI 同时红掉的打包断言**。

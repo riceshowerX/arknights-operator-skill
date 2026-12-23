@@ -144,9 +144,13 @@ class TfidfBackend:
         return {token: (count / total) * self._idf.get(token, 1.0) for token, count in tf.items()}
 
     def embed(self, text: str) -> list[float]:
-        """将文本编码为 TF-IDF 向量（稀疏字典转密集列表）"""
+        """将文本编码为 TF-IDF 向量（稀疏字典转密集列表）
+
+        未 fit 时抛 RuntimeError：旧版在未训练时隐式 self.fit([text])，会把调用方已经
+        训练好的整个语料库 IDF/词表静默冲成单句文本的词表，后续检索/聚类全部失真。
+        """
         if not self._fitted:
-            self.fit([text])
+            raise RuntimeError("需先调用 fit() 训练")
         vec = self._compute_tfidf(_tokenize(text))
         # 转为密集向量（按 IDF 字典顺序）
         return [vec.get(token, 0.0) for token in self._idf]
@@ -203,6 +207,10 @@ class SemanticMatcher:
         """
         if not self._fitted:
             raise RuntimeError("需先调用 fit() 训练")
+        if top_k < 0:
+            raise ValueError("top_k 不能为负数")
+        if top_k == 0:
+            return []
         scores = [(doc, self.backend.similarity(query, doc)) for doc in self._corpus]
         scores.sort(key=lambda x: x[1], reverse=True)
         return scores[:top_k]
@@ -218,6 +226,8 @@ class SemanticMatcher:
         """
         if not self._fitted:
             raise RuntimeError("需先调用 fit() 训练")
+        if n_clusters < 1:
+            raise ValueError("n_clusters 必须 >= 1")
         if not self._corpus:
             return []
 
@@ -234,8 +244,9 @@ class SemanticMatcher:
                     best_sim = sim
                     best_idx = i
 
-            # 若与最相似种子相似度 > 0.3 且簇数已满，归入该簇
-            # 否则新建簇（若未达 n_clusters）
+            # 贪心增长直到 n_clusters 个种子；当与最相似种子相似度 > 0.3（同主题）或簇数已达上限
+            # n_clusters 时，归入最相似的已有簇；否则在未达上限前开启新簇。
+            # 注意此处必须用 `or`：用 `and` 会让「簇数已满但相似度 <= 0.3」的文档继续新建簇、突破 n_clusters 上限。
             if best_sim > 0.3 or len(clusters) >= n_clusters:
                 clusters[best_idx].append(doc)
             else:
@@ -308,9 +319,12 @@ def semantic_keyword_match(text: str, keywords: list[str], matcher: SemanticMatc
         {关键词: 最高匹配分数（0.0-1.0）} 字典
     """
     result: dict[str, float] = {}
-    expanded_corpus = " ".join(" ".join(expand_keyword(kw)) for kw in keywords)
+    if not isinstance(text, str) or not text or not isinstance(keywords, list):
+        return result
 
     for kw in keywords:
+        if not isinstance(kw, str) or not kw:
+            continue
         # 1. 精确匹配 → 1.0
         if kw in text:
             result[kw] = 1.0
@@ -325,8 +339,10 @@ def semantic_keyword_match(text: str, keywords: list[str], matcher: SemanticMatc
         # 3. 语义相似度匹配（若提供 matcher）
         if matcher is not None:
             sim = matcher.backend.similarity(kw, text)
-            # 与扩展语料的最大相似度
-            sim_corpus = matcher.backend.similarity(expanded_corpus, text) if expanded_corpus else 0.0
+            # 只与「当前关键词自己的」同义簇算相似度；旧版把所有关键词混成一个全局串
+            # 算 sim_corpus，导致任意一个词命中语义后，其余无关关键词全部被连带加分。
+            syn_corpus = " ".join(synonyms)
+            sim_corpus = matcher.backend.similarity(syn_corpus, text) if syn_corpus else 0.0
             result[kw] = max(sim, sim_corpus * 0.7)
         else:
             result[kw] = 0.0
@@ -354,6 +370,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    import cli
+
+    if args.top_k < 0:
+        cli.fail_usage("--top-k 不能为负数")
+
     if not args.corpus:
         # 演示模式
         corpus = [
@@ -365,7 +386,10 @@ def main() -> None:
         ]
         print("（使用演示语料库）")
     else:
-        corpus = read_text_utf8(Path(args.corpus)).strip().split("\n")
+        cli.require_input_file(args.corpus, "语料库文件")
+        corpus = [ln.strip() for ln in read_text_utf8(Path(args.corpus)).splitlines() if ln.strip()]
+        if not corpus:
+            cli.fail_usage(f"语料库文件为空（没有非空行）：{args.corpus}")
 
     matcher = SemanticMatcher(backend=TfidfBackend())
     matcher.fit(corpus)

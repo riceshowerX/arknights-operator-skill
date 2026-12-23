@@ -36,7 +36,7 @@ import assets
 import cli
 from artifacts import ARTIFACT
 from constants import ACT_TYPE_LABELS, CONFIDENCE_TO_STRENGTH
-from shared_utils import atomic_write_text, load_json_safe
+from shared_utils import atomic_write_text, load_json_safe, validate_slug
 
 
 def load_json(path: Path) -> dict | list | None:
@@ -138,8 +138,8 @@ def _get_fingerprint_dim(data: dict, dim_key: str) -> dict:
     dimensions = global_data.get("dimensions", {}) if isinstance(global_data, dict) else {}
     if isinstance(dimensions, dict):
         if dim_key in dimensions:
-            dim_value: dict = dimensions[dim_key]
-            return dim_value
+            dim_value = dimensions[dim_key]
+            return dim_value if isinstance(dim_value, dict) else {}
         # 按数字前缀匹配（如 "1_sentence_length"）
         for k, v in dimensions.items():
             if k.endswith(dim_key) or dim_key in k:
@@ -159,7 +159,7 @@ def format_fingerprint(data: dict) -> str:
     # 维度 1: 句式长度
     sl = _get_fingerprint_dim(data, "sentence_length")
     if sl:
-        p = sl.get("percentiles", {}) or {}
+        p = _as_dict(sl.get("percentiles"))
         lines.append(
             f"- **句式长度**：{sl.get('type', '未知')}，"
             f"中位数 {sl.get('median', p.get('p50', '?'))} 字，"
@@ -190,8 +190,12 @@ def format_fingerprint(data: dict) -> str:
     if em:
         dominant = em.get("dominant", "未知")
         breadth = em.get("breadth", 0)
-        spectrum = em.get("spectrum", {}) or em.get("spectrum_pct", {})
-        top3 = sorted(spectrum.items(), key=lambda x: x[1], reverse=True)[:3] if spectrum else []
+        spectrum = em.get("spectrum") or em.get("spectrum_pct")
+        top3 = (
+            sorted(spectrum.items(), key=lambda x: _fmt_num(x[1]), reverse=True)[:3]
+            if isinstance(spectrum, dict) and spectrum
+            else []
+        )
         top3_str = "、".join(f"{k}({v})" for k, v in top3) if top3 else "无"
         lines.append(f"- **情感光谱**：主导情感「{dominant}」，情感谱系宽度 {breadth}，Top3: {top3_str}")
 
@@ -224,16 +228,16 @@ def format_fingerprint(data: dict) -> str:
     # 维度 8: 口头禅
     cp = _get_fingerprint_dim(data, "catchphrases")
     if cp:
-        phrases = cp.get("signature_phrases", [])
+        phrases = [p for p in _as_list(cp.get("signature_phrases")) if isinstance(p, dict) and p.get("phrase")]
         if phrases:
             top5 = phrases[:5]
-            phrases_str = "、".join(f"「{p['phrase']}」({p['count']}次)" for p in top5)
+            phrases_str = "、".join(f"「{p['phrase']}」({p.get('count', '?')}次)" for p in top5)
             lines.append(f"- **口头禅/标志性短语**：{phrases_str}")
 
     # 综合摘要
     summary = data.get("summary")
     if not summary:
-        summary = data.get("global", {}).get("summary")
+        summary = _as_dict(data.get("global")).get("summary")
     if summary:
         if isinstance(summary, str):
             lines.append(f"\n**综合画像**：{summary}")
@@ -253,39 +257,42 @@ def format_speech_acts(data: dict) -> str:
     lines = ["### 话语行为数据（来自 speech_act_analyzer）\n"]
 
     # 行为模式（新结构字段为 rule，兼容旧 description）
-    patterns = data.get("behavioral_patterns", [])
+    patterns = [p for p in _as_list(data.get("behavioral_patterns")) if isinstance(p, dict)]
     if patterns:
         lines.append("**行为模式**：")
         for p in patterns:
-            conf = p.get("confidence", 0)
+            conf = _fmt_num(p.get("confidence", 0))
             if conf >= 0.5:
                 desc = p.get("description") or p.get("rule") or p.get("pattern", "")
                 lines.append(f"- [{conf:.0%}置信度] {desc}")
 
     # 行为链（旧结构字段）
-    chains = data.get("behavioral_chains", [])
+    chains = [c for c in _as_list(data.get("behavioral_chains")) if isinstance(c, dict)]
     if chains:
         lines.append("\n**行为链**（角色特有的行为序列）：")
         for chain in chains[:5]:
-            seq = chain.get("sequence", [])
+            seq = _as_list(chain.get("sequence"))
             count = chain.get("count", 0)
-            seq_str = " → ".join(seq)
+            seq_str = " → ".join(str(s) for s in seq)
             lines.append(f"- {seq_str}（出现 {count} 次）")
 
     # 行为类型分布：新结构为 global（比例）+ global_raw（计数），旧结构为 type_distribution
-    dist = data.get("type_distribution", {})
-    raw = data.get("global_raw", {}) if isinstance(data.get("global_raw"), dict) else {}
+    dist_raw = data.get("type_distribution")
+    dist = dist_raw if isinstance(dist_raw, dict) else {}
+    raw_raw = data.get("global_raw")
+    raw = raw_raw if isinstance(raw_raw, dict) else {}
     if not dist:
-        dist = data.get("global", {}) if isinstance(data.get("global"), dict) else {}
+        g_raw = data.get("global")
+        dist = g_raw if isinstance(g_raw, dict) else {}
     if dist:
         lines.append("\n**行为类型分布**：")
-        sorted_types = sorted(dist.items(), key=lambda x: x[1], reverse=True)
+        sorted_types = sorted(dist.items(), key=lambda x: _fmt_num(x[1]), reverse=True)
         for t, v in sorted_types[:5]:
             label = ACT_TYPE_LABELS.get(t, t)
             if t in raw:
-                total = sum(raw.values()) or 1
-                pct = raw.get(t, 0) / total * 100
-                lines.append(f"- {label}（{t}）: {raw.get(t, 0)} 次（{pct:.1f}%）")
+                total = sum(_fmt_num(rv) for rv in raw.values()) or 1.0
+                pct = _fmt_num(raw.get(t, 0)) / total * 100
+                lines.append(f"- {label}（{t}）: {_fmt_num(raw.get(t, 0)):.0f} 次（{pct:.1f}%）")
             elif isinstance(v, float) and v <= 1.0:
                 lines.append(f"- {label}（{t}）: {v * 100:.1f}%")
             else:
@@ -307,51 +314,58 @@ def format_relationships(data: dict) -> str:
     lines = ["### 关系图谱数据（来自 relationship_graph）\n"]
 
     # 关系列表：优先 annotated_relations，回退 relations
-    relations = _as_list(data.get("annotated_relations")) or _as_list(data.get("relations"))
+    raw_relations = _as_list(data.get("annotated_relations")) or _as_list(data.get("relations"))
+    relations = [r for r in raw_relations if isinstance(r, dict)]
     if relations:
         lines.append("**核心关系**：")
         for r in relations[:10]:
-            if not isinstance(r, dict):
-                continue
             target = _resolve_target(r)
             rel_type = _resolve_relation_type(r)
             strength = _resolve_strength(r)
             evidence = _resolve_evidence_count(r)
             lines.append(f"- **{target}**：{rel_type}（强度 {strength:.2f}，{evidence} 条证据）")
 
-    # 关系演变：优先 relation_trajectories，回退 evolutions
-    evolutions = _as_list(data.get("relation_trajectories")) or _as_list(data.get("evolutions"))
-    if evolutions:
-        lines.append("\n**关系演变**：")
-        for e in evolutions[:5]:
-            evolution = _as_dict(e)
-            # 旧格式 evolutions: {pair, direction, delta, from_phase, to_phase}
-            if "pair" in evolution or "direction" in evolution:
-                pair = evolution.get("pair", evolution.get("target", evolution.get("name", "")))
-                direction = evolution.get("direction", "")
-                delta = _fmt_num(evolution.get("delta"))
-                from_phase = evolution.get("from_phase", "")
-                to_phase = evolution.get("to_phase", "")
-                lines.append(f"- {pair}：{from_phase} → {to_phase}，关系{direction}（变化量 {delta:+.2f}）")
-            # 新格式 relation_trajectories: {target, trajectory: [{phase, strength}]}
-            else:
-                target = evolution.get("target", evolution.get("name", ""))
-                trajectory = _as_list(evolution.get("trajectory"))
-                if trajectory:
-                    traj_str = " → ".join(
-                        f"{_as_dict(t).get('phase', '?')}({_fmt_num(_as_dict(t).get('strength')):.2f})"
-                        for t in trajectory
-                    )
-                    lines.append(f"- {target}：{traj_str}")
+    # 关系演变合并到同一个标题下（避免旧版连续输出两段「**关系演变**：」重复标题）
+    evo_lines: list[str] = []
+    evolutions = (
+        _as_list(data.get("relation_trajectories"))
+        or _as_list(data.get("evolutions"))
+        or _as_list(data.get("trajectories"))
+    )
+    for e in evolutions[:5]:
+        evolution = _as_dict(e)
+        # 旧格式 evolutions: {pair, direction, delta, from_phase, to_phase}
+        if "pair" in evolution or "direction" in evolution:
+            pair = (
+                evolution.get("pair") or evolution.get("target") or evolution.get("name") or _resolve_target(evolution)
+            )
+            direction = evolution.get("direction", "")
+            delta = _fmt_num(evolution.get("delta"))
+            from_phase = evolution.get("from_phase", "")
+            to_phase = evolution.get("to_phase", "")
+            evo_lines.append(f"- {pair}：{from_phase} → {to_phase}，关系{direction}（变化量 {delta:+.2f}）")
+        # 新格式 relation_trajectories / evolutions（兼容 to / from→to 字段）
+        else:
+            target = _resolve_target(evolution)
+            trajectory = _as_list(evolution.get("trajectory"))
+            if trajectory:
+                traj_str = " → ".join(
+                    f"{_as_dict(t).get('phase', '?')}({_fmt_num(_as_dict(t).get('strength')):.2f})" for t in trajectory
+                )
+                evo_lines.append(f"- {target}：{traj_str}")
+            elif evolution.get("summary"):
+                evo_lines.append(f"- {target}：{evolution.get('summary')}")
 
     # 行内演变轨迹（annotated_relations 条目自带的 trajectory 文本）
-    traj_entries = [r for r in relations if isinstance(r, dict) and r.get("trajectory")]
-    if traj_entries:
-        lines.append("\n**关系演变**：")
-        for r in traj_entries[:5]:
-            lines.append(f"- {_resolve_target(r)}（{_resolve_relation_type(r)}）：{r['trajectory']}")
+    traj_entries = [r for r in relations if r.get("trajectory")]
+    for r in traj_entries[:5]:
+        evo_lines.append(f"- {_resolve_target(r)}（{_resolve_relation_type(r)}）：{r['trajectory']}")
 
-    if not relations and not evolutions:
+    if evo_lines:
+        lines.append("\n**关系演变**：")
+        lines.extend(evo_lines)
+
+    if not relations and not evo_lines:
         lines.append("- （未检测到显著关系，建议补充剧情数据）")
 
     return "\n".join(lines)
@@ -373,8 +387,8 @@ def format_temporal(data: dict) -> str:
         lines.append(f"- **情感弧线**：{arc_type}")
         if desc:
             lines.append(f"  {desc}")
-        if trajectory:
-            traj_str = " → ".join(f"{v:.2f}" for v in trajectory)
+        if isinstance(trajectory, list) and trajectory:
+            traj_str = " → ".join(f"{_fmt_num(v):.2f}" for v in trajectory)
             lines.append(f"  轨迹：{traj_str}")
     else:
         lines.append("- **情感弧线**：数据不足或未检测")
@@ -421,7 +435,7 @@ def format_context(data: dict) -> str:
     situations = _distribution(data, "situation_distribution")
     if situations:
         lines.append("**场景分布**：")
-        sorted_sit = sorted(situations.items(), key=lambda x: x[1], reverse=True)
+        sorted_sit = sorted(situations.items(), key=lambda x: _fmt_num(x[1]), reverse=True)
         for sit, count in sorted_sit[:5]:
             lines.append(f"- {sit}: {count} 条")
 
@@ -429,7 +443,7 @@ def format_context(data: dict) -> str:
     interlocutors = _distribution(data, "interlocutor_distribution")
     if interlocutors:
         lines.append("\n**对话对象分布**：")
-        sorted_int = sorted(interlocutors.items(), key=lambda x: x[1], reverse=True)
+        sorted_int = sorted(interlocutors.items(), key=lambda x: _fmt_num(x[1]), reverse=True)
         for person, count in sorted_int[:5]:
             lines.append(f"- {person}: {count} 条")
 
@@ -450,8 +464,12 @@ def generate_data_context(slug: str, base_dir: str | None = None, sections: list
         格式化的 Markdown 数据上下文
     """
     root_dir = Path(base_dir) if base_dir else assets.default_base_dir()
+    # 路径穿越防护：slug 不能含路径分隔符或为 . / ..（非法时返回错误字符串，保持返回 str 契约）
+    if not isinstance(slug, str) or not slug.strip() or slug.strip() in (".", "..") or "/" in slug or "\\" in slug:
+        return f"错误：非法的角色 slug {slug!r}"
+    slug = slug.strip()
     operator_dir = root_dir / slug
-    if not operator_dir.exists():
+    if not operator_dir.is_dir():
         return f"错误：角色目录 {operator_dir} 不存在"
 
     all_sections = {
@@ -470,14 +488,25 @@ def generate_data_context(slug: str, base_dir: str | None = None, sections: list
 
     parts = [header]
 
-    # relationships 与 context 都读 context.json，但格式化内容不同（关系 vs 分布），
-    # 两者都要输出：按文件路径缓存解析结果，避免重复读盘。
+    # relationships 默认读 context.json；若 analyze 阶段已产出含完整 annotated_relations 的
+    # 独立关系图谱（relationship_graph.json），优先消费它（信息更全，含 global_graph / trajectories），
+    # 文件不存在或未内嵌边列表时自动回退 context.json，兼容只有 context.json 的旧目录。
     file_cache: dict[str, dict | list | None] = {}
+    relations_preferred_path = operator_dir / ARTIFACT.RELATIONS
     for section_name in sections:
         if section_name not in all_sections:
             continue
         filename, formatter = all_sections[section_name]
         filepath = operator_dir / filename
+        if section_name == "relationships" and relations_preferred_path.is_file():
+            key_pref = str(relations_preferred_path)
+            if key_pref not in file_cache:
+                file_cache[key_pref] = load_json(relations_preferred_path)
+            pref_data = file_cache[key_pref]
+            if isinstance(pref_data, dict) and (
+                _as_list(pref_data.get("annotated_relations")) or _as_list(pref_data.get("relations"))
+            ):
+                filepath = relations_preferred_path
         key = str(filepath)
         if key not in file_cache:
             file_cache[key] = load_json(filepath)
@@ -507,19 +536,25 @@ def main():
 
     args = parser.parse_args()
 
-    operator_dir = (Path(args.base_dir) if args.base_dir else assets.default_base_dir()) / args.slug
+    try:
+        clean_slug = validate_slug(args.slug)
+    except ValueError as exc:
+        cli.fail_usage(f"非法的 --slug：{exc}")
+        return
+
+    operator_dir = (Path(args.base_dir) if args.base_dir else assets.default_base_dir()) / clean_slug
 
     # 角色目录不存在是前置错误：generate_data_context 此时返回的是一句
     # 「错误：角色目录 … 不存在」的**文本**，旧实现照样把它写进 --output 文件，
     # 下游（生成 persona/knowledge 的 Agent）会把错误文案当成有效数据上下文读进去。
     # 因此先判定，失败时不落盘任何文件。
-    if not operator_dir.exists():
+    if not operator_dir.is_dir():
         message = f"错误：角色目录 {operator_dir} 不存在"
         print(message, file=sys.stderr)
-        cli.finish({"success": False, "error": f"角色目录 {operator_dir} 不存在"})
+        cli.finish({"success": False, "error": message})
 
     result = generate_data_context(
-        slug=args.slug,
+        slug=clean_slug,
         base_dir=args.base_dir,
         sections=args.section,
     )
@@ -528,7 +563,7 @@ def main():
         atomic_write_text(args.output, result)
         print(f"数据上下文已写入: {args.output}", file=sys.stderr)
     else:
-        print(result)
+        sys.stdout.write(result if result.endswith("\n") else result + "\n")
 
     cli.finish({"success": True})
 

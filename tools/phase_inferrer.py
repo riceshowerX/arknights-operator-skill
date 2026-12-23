@@ -29,8 +29,8 @@ if str(_TOOLS_DIR) not in sys.path:
 
 from constants import (
     ACTIVITY_PHASE_MAP,
-    CHAPTER_PHASE_MAP,
-    CLUSTER_KEYWORDS,  # noqa: F401  (兼容旧下游，v3.7.0 起内部改用强/弱两层)
+    CHAPTER_PHASE_MAP,  # noqa: F401  (保留兼容导入)
+    CLUSTER_KEYWORDS,
     CURRENT_PHASE_CUES,
     FACTION_CATEGORY_PHASE,
     PHASE_KEYWORDS,
@@ -40,8 +40,11 @@ from constants import (
     PHASE_STRONG_MARKERS,
     PHASE_TIMELINE_CUES,
     PHASE_WEAK_MARKERS,
+    chapter_code_to_phase,
+    chapter_number_to_phase,
 )
 from prts_client import fetch_page_categories as _fetch_page_categories
+from prts_client import is_offline as _prts_is_offline
 from shared_utils import setup_logging
 
 logger = setup_logging("phase_inferrer")
@@ -94,6 +97,9 @@ class PhaseInferenceResult:
             "source": self.source,
             "confidence": self.confidence,
             "phase_scope": self.phase_scope,
+            "evidence": list(self.evidence),
+            "votes": dict(self.votes),
+            "candidates": list(self.candidates),
         }
 
 
@@ -103,6 +109,8 @@ def infer_phase_from_content(text: str) -> PhaseInferenceResult | None:
     Returns:
         PhaseInferenceResult 或 None（无法从内容推断）
     """
+    if not isinstance(text, str) or not text:
+        return None
     # 优先级 1：精确模式匹配
     for pattern, phase in PHASE_PATTERNS:
         if pattern.search(text):
@@ -120,43 +128,54 @@ def infer_phase_from_content(text: str) -> PhaseInferenceResult | None:
 def infer_phase_from_chapter_code(chapter: str) -> PhaseInferenceResult | None:
     """从章节代码推断时期（优先级 5）
 
-    快速路径，仅依赖章节名前缀匹配。
+    统一委托给 :func:`constants.chapter_code_to_phase`，支持 ``第N章``、
+    ``7-10`` 主线数字代码、``H13-1`` 高难代码、``BB-``/``DM-`` 活动代码，
+    不再因为活动前缀多义（如 LT-）或主线代码格式遗漏而误判。
     """
-    for ch_key, phase in CHAPTER_PHASE_MAP.items():
-        if ch_key in chapter:
-            return PhaseInferenceResult(phase, f"章节代码映射: {ch_key} → {phase}", "medium")
+    if not chapter:
+        return None
+    phase = chapter_code_to_phase(chapter)
+    if phase:
+        return PhaseInferenceResult(phase, f"章节代码映射: {chapter.strip()} → {phase}", "medium")
     return None
+
+
+# 活动元数据查询结果缓存（不写回全局常量 ACTIVITY_PHASE_MAP）
+_ACTIVITY_INFO_CACHE: dict[str, PhaseInferenceResult] = {}
 
 
 def infer_phase_from_activity_meta(chapter: str) -> PhaseInferenceResult | None:
     """从 PRTS 活动元数据推断时期（优先级 3）
 
     自动从活动页面提取 {{活动信息}} 模板，匹配活动名称。
+    离线模式（``ARKNIGHTS_OFFLINE=1``）下只查本地已知映射，不发起网络请求。
     """
+    if not chapter:
+        return None
     # 先检查已知活动名映射（缓存）
     for activity, phase in ACTIVITY_PHASE_MAP.items():
         if activity in chapter:
             return PhaseInferenceResult(phase, f"活动名称映射: {activity} → {phase}", "medium")
 
+    if _prts_is_offline():
+        return None
+
     # 尝试从 PRTS 获取活动信息
-    # 从章节代码提取活动名（如 "DM-ST-1 求生/NBT" → 查询 "生于黑夜"）
-    # 通常章节页面名中包含活动名，但格式不统一
-    # 这里尝试用章节代码前缀查 PRTS 活动页面
     code_match = re.match(r"^([A-Z]+)-", chapter)
     if code_match:
         code_prefix = code_match.group(1)
-        # 查询该前缀对应的活动页面
         activity_page = _find_activity_page(code_prefix, chapter)
         if activity_page:
+            if activity_page in _ACTIVITY_INFO_CACHE:
+                return _ACTIVITY_INFO_CACHE[activity_page]
             info = fetch_activity_info(activity_page)
             if info:
-                name = info.get("名称缩短", info.get("名称", ""))
-                act_type = info.get("类型", "")
-                # 缓存结果
-                if name and name not in ACTIVITY_PHASE_MAP:
+                name = str(info.get("名称缩短") or info.get("名称") or "").strip()
+                act_type = str(info.get("类型", "") or "")
+                if name:
                     inferred = _infer_phase_from_activity_type(name, act_type, info)
                     if inferred:
-                        ACTIVITY_PHASE_MAP[name] = inferred.phase
+                        _ACTIVITY_INFO_CACHE[activity_page] = inferred
                         return inferred
 
     return None
@@ -235,6 +254,8 @@ def infer_phase_from_content_cluster(texts: list[str]) -> PhaseInferenceResult |
     matched_keywords: dict[str, list[str]] = {phase: [] for phase in PHASE_ORDER}
 
     for text in texts:
+        if not isinstance(text, str) or not text:
+            continue
         for phase, keywords in PHASE_STRONG_MARKERS.items():
             for kw in keywords:
                 if kw in text:
@@ -283,11 +304,11 @@ def _find_activity_page(code_prefix: str, chapter: str) -> str | None:
     2. 用代码前缀查 PRTS（如 "DM" → 查询 DM 系列活动）
     """
     # 代码前缀 → 已知活动页面名映射
+    # 注意：WD- 前缀横跨遗尘漫步、赤角小镇之围、绿洲惊雷等多个无关活动/故事，
+    # LT- 更是消歧义页（LT-1 等），不能把 LT/WD 硬映射到单一活动。
     CODE_TO_ACTIVITY = {  # noqa: N806  (模块常量风格)
         "DM": "生于黑夜",
         "BB": "巴别塔",
-        "WD": "遗尘漫步",
-        "LT": "伦蒂尼姆",
     }
 
     if code_prefix in CODE_TO_ACTIVITY:
@@ -309,24 +330,18 @@ def _infer_phase_from_activity_type(name: str, act_type: str, info: dict) -> Pha
     """从活动类型和名称推断时期
 
     规则：
-    - 主线第8-9章 → babel
-    - 主线第10+章 → resurrected
-    - 主线第0-7章 → early
+    - 主线第N章 → chapter_number_to_phase（0-3切城、4-6整合、7-8切城、9+维多利亚/新主线）
     - 支线故事 → 需要根据名称关键词判断
-    - 纪念活动 → early（通常是复刻）
     """
+    name = str(name or "")
+    act_type = str(act_type or info.get("类型", "") or "")
     # 检查是否主线
-    if act_type == "主线" or "主线" in info.get("类型", ""):
-        # 从名称中提取章节号
+    if "主线" in act_type:
         ch_match = re.search(r"第(\d+)章", name)
         if ch_match:
             ch_num = int(ch_match.group(1))
-            if ch_num >= 10:
-                return PhaseInferenceResult("resurrected", f"主线第{ch_num}章 → resurrected", "high")
-            elif ch_num >= 8:
-                return PhaseInferenceResult("babel", f"主线第{ch_num}章 → babel", "high")
-            else:
-                return PhaseInferenceResult("early", f"主线第{ch_num}章 → early", "high")
+            phase = chapter_number_to_phase(ch_num)
+            return PhaseInferenceResult(phase, f"主线第{ch_num}章 → {phase}", "high")
 
     # 支线故事 — 用名称关键词推断
     if "支线故事" in act_type:
@@ -460,6 +475,8 @@ def infer_phase_ensemble(
     Returns:
         PhaseInferenceResult（附带 evidence / votes / phase_scope 详情）
     """
+    text = text if isinstance(text, str) else ""
+    chapter = chapter if isinstance(chapter, str) else ""
     votes: dict[str, float] = {}
     evidence_votes: dict[str, float] = {}  # 只累计行内证据（不含先验）
     evidence: list[dict] = []
@@ -817,14 +834,41 @@ def infer_phase_profile(
 def infer_phase_from_faction(faction: str) -> PhaseInferenceResult | None:
     """从所属势力推断时期（本地、不联网）
 
+    跳过“原巴别塔 / 前罗德岛 / 原属XX”这类历史归属前缀，优先匹配现属势力
+    （例如“原巴别塔成员，现罗德岛”应判给罗德岛而非巴别塔）；若文本只提了历史
+    归属（如“原巴别塔成员”），仍回退采用该势力作为参考。
+
     这是离线场景下唯一可用的默认时期来源：``--skip-fetch`` 或网络不可达时，
     PRTS 分类标签查不到，operator_data 里的 faction 仍在。
     """
     if not faction:
         return None
+
+    def _is_former_at(text: str, start: int) -> bool:
+        prefix = text[max(0, start - 3) : start]
+        return any(prefix.endswith(marker) for marker in ("原属", "前属", "原任", "曾任", "原", "前"))
+
+    former_fallback: tuple[str, PhaseInferenceResult] | None = None
+    # 按势力名在字符串中首次出现的位置遍历，保证优先尊重文本里的主现属势力顺序
+    occurrences: list[tuple[int, str, str]] = []
     for key, phase in FACTION_PHASE_MAP.items():
-        if key in faction:
-            return PhaseInferenceResult(phase, f"阵营信息: '{faction}' → {phase}", "medium")
+        for m in re.finditer(re.escape(key), faction):
+            occurrences.append((m.start(), key, str(phase)))
+    occurrences.sort(key=lambda item: item[0])
+
+    for pos, key, phase in occurrences:
+        result = PhaseInferenceResult(phase, f"阵营信息: '{faction}' → {phase}", "medium")
+        if _is_former_at(faction, pos):
+            if former_fallback is None:
+                former_fallback = (key, result)
+            continue
+        result.source = f"阵营信息（现属）: '{faction}' → {phase}"
+        return result
+
+    if former_fallback is not None:
+        key, result = former_fallback
+        result.source = f"阵营信息（仅提及原属势力 {key}）: '{faction}' → {result.phase}"
+        return result
     return None
 
 
@@ -858,7 +902,9 @@ def infer_default_phase_for_operator(
             return faction_result
 
         # 使用语音行内容聚类
-        voice_texts = [vl.get("text", "") for vl in operator_data.get("voice_lines", [])]
+        raw_voices = operator_data.get("voice_lines") or []
+        voices = raw_voices if isinstance(raw_voices, list) else []
+        voice_texts = [vl.get("text", "") for vl in voices if isinstance(vl, dict) and isinstance(vl.get("text"), str)]
         if voice_texts:
             result = infer_phase_from_content_cluster(voice_texts)
             if result:
@@ -961,6 +1007,8 @@ def generate_inference_report(
 def main():
     import argparse
 
+    import cli
+
     parser = argparse.ArgumentParser(description="时期自动推断引擎")
     parser.add_argument("--operator", help="干员名（查询 PRTS 分类推断默认时期）")
     parser.add_argument("--chapter", help="章节名（推断章节时期）")
@@ -968,42 +1016,53 @@ def main():
     parser.add_argument("--context-json", help="context.json 路径（生成推断报告）")
     args = parser.parse_args()
 
+    if not (args.operator or args.chapter or args.text or args.context_json):
+        parser.error("请至少指定 --operator / --chapter / --text / --context-json 之一")
+
     if args.operator:
-        print(f"推断干员 '{args.operator}' 的默认时期...")
+        cli.safe_print(f"推断干员 '{args.operator}' 的默认时期...")
         result = infer_default_phase_for_operator(args.operator)
-        print(f"  时期: {result.phase}")
-        print(f"  来源: {result.source}")
-        print(f"  置信度: {result.confidence}")
+        cli.safe_print(f"  时期: {result.phase}")
+        cli.safe_print(f"  来源: {result.source}")
+        cli.safe_print(f"  置信度: {result.confidence}")
 
     if args.chapter:
-        print(f"推断章节 '{args.chapter}' 的时期...")
+        cli.safe_print(f"推断章节 '{args.chapter}' 的时期...")
         result = infer_phase("", chapter=args.chapter)
-        print(f"  时期: {result.phase}")
-        print(f"  来源: {result.source}")
-        print(f"  置信度: {result.confidence}")
+        cli.safe_print(f"  时期: {result.phase}")
+        cli.safe_print(f"  来源: {result.source}")
+        cli.safe_print(f"  置信度: {result.confidence}")
 
     if args.text:
-        print(f"推断对话时期: '{args.text[:30]}...'")
+        cli.safe_print(f"推断对话时期: '{args.text[:30]}...'")
         result = infer_phase(args.text, chapter=args.chapter or "")
-        print(f"  时期: {result.phase}")
-        print(f"  来源: {result.source}")
-        print(f"  置信度: {result.confidence}")
+        cli.safe_print(f"  时期: {result.phase}")
+        cli.safe_print(f"  来源: {result.source}")
+        cli.safe_print(f"  置信度: {result.confidence}")
 
     if args.context_json:
-        import cli
+        import cli as _cli
 
-        ctx = cli.load_input_json(args.context_json)
+        ctx = _cli.load_input_json(args.context_json)
+        if not isinstance(ctx, dict):
+            parser.error("--context-json 指向的文件内容不是 JSON 对象")
         results = []
-        for line in ctx.get("annotated_lines", []):
-            results.append(
-                {
-                    "phase": line.get("context", {}).get("phase", "unknown"),
-                    "source": "existing",
-                    "confidence": "unknown",
-                }
-            )
+        raw_lines = ctx.get("annotated_lines", [])
+        for line in raw_lines if isinstance(raw_lines, list) else []:
+            if not isinstance(line, dict):
+                continue
+            ctx_obj = line.get("context")
+            if isinstance(ctx_obj, dict):
+                phase = str(ctx_obj.get("phase") or "unknown")
+                conf = str(ctx_obj.get("phase_confidence") or line.get("phase_confidence") or "unknown")
+                src = str(ctx_obj.get("phase_source") or line.get("phase_source") or "existing")
+            else:
+                phase = "unknown"
+                conf = "unknown"
+                src = "existing"
+            results.append({"phase": phase, "source": src, "confidence": conf})
         report = generate_inference_report(results)
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        cli.safe_print(json.dumps(report, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

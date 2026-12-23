@@ -9,18 +9,21 @@
 - 日志配置
 """
 
+import contextlib
 import json
 import logging
+import os
 import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
 
 # 确保 tools 目录在 import 路径中，支持从任意位置运行
 _TOOLS_DIR = Path(__file__).parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
-
-import contextlib
 
 from constants import SLUG_RE
 
@@ -45,7 +48,7 @@ def validate_slug(slug: str) -> str:
         ValueError: slug 格式不合法
     """
     slug = slug.strip()
-    if not SLUG_RE.match(slug):
+    if not SLUG_RE.fullmatch(slug):
         raise ValueError(
             f"非法 slug: '{slug}'。slug 只能包含小写字母、数字和连字符，且不能以连字符开头。示例: te-lei-xi-ya"
         )
@@ -107,8 +110,8 @@ def split_sentences(text: str, keep: str = "") -> list[str]:
 
     两种模式：
 
-    * ``keep=""``（默认，历史行为）：处理中文标点（。！？）和英文标点（.!?），
-      先保护省略号（``……`` / ``...``）再按标点切分。
+    * ``keep=""``（默认，历史行为）：按中文标点（。！？）、英文 !? 及换行切分
+      （不含英文句点 ``.``，避免拆断小数与缩写），先保护省略号（``……`` / ``...``）再切分。
     * ``keep="。！？；…—"`` 这类非空字符串：**直接把这些字符当作分句符**
       （不做省略号保护、不改写文本），用于让各模块保留自己原有的标点集——
       「实现 1 份、行为 N 份」，避免合并标点集导致数值漂移。
@@ -169,33 +172,32 @@ def setup_logging(name: str = "arknights-operator-skill", level: int = logging.I
 # ──────────────────────────────────────────────
 
 
-def atomic_write_json(filepath: str | Path, data: dict, indent: int = 2) -> None:
+def atomic_write_json(filepath: str | Path, data: Any, indent: int = 2) -> None:
     """原子写入 JSON 文件
 
     先写入临时文件，再原子性重命名，防止写入中断导致文件损坏。
+    若目标文件已存在，保留其原有权限位（避免 mkstemp 的 0600 覆盖 0644）；
+    新文件按 0644 写入，换行固定为 LF（跨平台字节一致）。
 
     Args:
         filepath: 目标文件路径
         data: 要写入的数据
         indent: JSON 缩进
     """
-    import json
-    import os
-    import tempfile
-
     filepath = Path(filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
 
-    # 写入临时文件，再原子性重命名
     fd, tmp_path = tempfile.mkstemp(
         dir=filepath.parent,
         prefix=f".{filepath.name}.",
         suffix=".tmp",
     )
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             json.dump(data, f, ensure_ascii=False, indent=indent)
             f.write("\n")
+        mode = stat.S_IMODE(filepath.stat().st_mode) if filepath.exists() else 0o644
+        os.chmod(tmp_path, mode)
         os.replace(tmp_path, filepath)
     except BaseException:
         # 写入失败时清理临时文件
@@ -208,14 +210,12 @@ def atomic_write_text(filepath: str | Path, text: str) -> None:
     """原子写入文本文件（与 atomic_write_json 同构，内容不做任何改写）
 
     先写入临时文件，再原子性重命名，防止写入中断导致文件损坏。
+    若目标文件已存在，保留其原有权限位；新文件按 0644 写入。
 
     Args:
         filepath: 目标文件路径
         text: 要写入的文本（逐字节写出，不追加换行）
     """
-    import os
-    import tempfile
-
     filepath = Path(filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
 
@@ -227,6 +227,8 @@ def atomic_write_text(filepath: str | Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
+        mode = stat.S_IMODE(filepath.stat().st_mode) if filepath.exists() else 0o644
+        os.chmod(tmp_path, mode)
         os.replace(tmp_path, filepath)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -234,8 +236,8 @@ def atomic_write_text(filepath: str | Path, text: str) -> None:
         raise
 
 
-def load_json_safe(filepath: str | Path) -> dict | None:
-    """安全加载 JSON 文件，文件不存在或格式错误时返回 None
+def load_json_safe(filepath: str | Path) -> Any:
+    """安全加载 JSON 文件，文件不存在、不可读或格式错误时返回 None
 
     内部走 read_text_utf8（BOM / GB18030 不再崩溃）；UTF-8 BOM 由
     read_text_utf8 剥离，避免 json.loads 抛 "Unexpected UTF-8 BOM"。
@@ -244,14 +246,14 @@ def load_json_safe(filepath: str | Path) -> dict | None:
         filepath: JSON 文件路径
 
     Returns:
-        解析后的数据，或 None
+        解析后的 JSON 值（dict / list / str / int / bool / float）或 None；
+        调用方若需要 dict 应自行 isinstance(data, dict) 判断
     """
     filepath = Path(filepath)
-    if not filepath.exists():
+    if not filepath.exists() or filepath.is_dir():
         return None
     try:
-        parsed: dict | None = json.loads(read_text_utf8(filepath))
-        return parsed
+        return json.loads(read_text_utf8(filepath))
     except (json.JSONDecodeError, OSError, UnicodeDecodeError):
         return None
 
@@ -380,12 +382,12 @@ def analyze_regex_safety(pattern: str) -> list[str]:
     """AST 级别分析正则表达式的 ReDoS 风险（统一核心实现）。
 
     使用 _sre_parse 解析正则 AST，准确识别：
-    - 量词修饰的子组内部是否也包含量词（嵌套量词）
-    - 交替分支中的重叠前缀
-    - 反向引用 + 量词组合
-    - 量词总数超限
+    - 量词修饰的子组内部是否也包含量词（嵌套量词，按真实栈深度计算）
+    - 量词直接嵌套形成的纯量词链（同一段文本可被任意切分）
+    - 量词修饰子模式中的重叠交替分支
+    - 全 AST 递归统计的量词总数超限
 
-    同时做长度检查与正则模式补充检测。
+    同时做长度检查与已知危险文本模式补充检测。
 
     Args:
         pattern: 正则表达式字符串
@@ -412,16 +414,35 @@ def analyze_regex_safety(pattern: str) -> list[str]:
         risks.append(f"正则语法错误: {e}")
         return risks
 
-    quantified_group_depth = 0
-
     def _has_quantifier(sub) -> bool:
-        """子模式（含一层子组）内是否出现量词"""
+        """子模式（含子组与交替分支）内是否出现量词"""
         for op, av in sub:
             if op in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
                 return True
             if op == _sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4 and _has_quantifier(av[3]):
                 return True
+            if (
+                op == _sre_parse.BRANCH
+                and isinstance(av, tuple)
+                and len(av) >= 2
+                and any(_has_quantifier(b) for b in av[1])
+            ):
+                return True
         return False
+
+    def _count_quantifiers(sub) -> int:
+        """递归统计整个 AST（含子组与每个交替分支）中的量词个数"""
+        total = 0
+        for op, av in sub:
+            if op in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT):
+                total += 1
+                if isinstance(av, tuple) and len(av) >= 3:
+                    total += _count_quantifiers(av[2])
+            elif op == _sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+                total += _count_quantifiers(av[3])
+            elif op == _sre_parse.BRANCH and isinstance(av, tuple) and len(av) >= 2:
+                total += sum(_count_quantifiers(b) for b in av[1])
+        return total
 
     def _is_pure_quantifier_chain(sub) -> bool:
         """子模式是否「只有量词」（不含字面/字符类分隔符）
@@ -517,8 +538,29 @@ def analyze_regex_safety(pattern: str) -> list[str]:
                 return True
         return False
 
-    def _walk(node, depth: int = 0) -> None:
-        nonlocal quantified_group_depth
+    def _has_backref(sub) -> bool:
+        """递归检查 AST 子模式中是否含反向引用（\\1..\\99）"""
+        for op, av in sub:
+            if op in (_sre_parse.GROUPREF, _sre_parse.GROUPREF_EXISTS):
+                return True
+            if op == _sre_parse.SUBPATTERN and isinstance(av, tuple) and len(av) >= 4:
+                if _has_backref(av[3]):
+                    return True
+            elif op in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT) and isinstance(av, tuple) and len(av) >= 3:
+                if _has_backref(av[2]):
+                    return True
+            elif (
+                op == _sre_parse.BRANCH
+                and isinstance(av, tuple)
+                and len(av) >= 2
+                and any(_has_backref(b) for b in av[1])
+            ):
+                return True
+        return False
+
+    def _walk(node, quant_depth: int = 0) -> None:
+        # quant_depth 表示当前递归栈上的量词嵌套深度（离开子模式即随栈帧回收），
+        # 修复旧实现用 nonlocal 累加器只增不减导致兄弟分支 (a+)+(b+)+... 误报嵌套 4 层的问题。
         for item in node:
             op = item[0]
             av = item[1]
@@ -529,19 +571,16 @@ def analyze_regex_safety(pattern: str) -> list[str]:
                 if not isinstance(repeat_args, tuple) or len(repeat_args) < 3:
                     continue
                 sub = repeat_args[2]
+                cur_quant_depth = quant_depth + 1
 
                 # 检查子模式内部是否包含量词 → 嵌套量词
                 has_inner_quant = _has_quantifier(sub)
 
-                if has_inner_quant:
-                    quantified_group_depth += 1
-                    if quantified_group_depth > _MAX_QUANTIFIED_GROUPS:
-                        risks.append(f"嵌套量词层数 {quantified_group_depth} > {_MAX_QUANTIFIED_GROUPS}")
+                if cur_quant_depth > _MAX_QUANTIFIED_GROUPS and has_inner_quant:
+                    risks.append(f"嵌套量词层数 {cur_quant_depth} > {_MAX_QUANTIFIED_GROUPS}")
 
                 # 量词重复的子模式是「纯量词链」（如 (a+)+ / (?:a+)+ / (a+a+)+）：
                 # 每次迭代的切分点都不唯一，回溯呈指数级。
-                # 旧实现只靠 _REDOS_DANGEROUS 的文本正则，捕获组 (a+)+ 能命中，
-                # 非捕获组 (?:a+)+ / (?:ab+)* 这类就漏了。
                 if _is_pure_quantifier_chain(sub) and has_inner_quant:
                     risks.append("量词直接嵌套（如 (?:a+)+），同一段文本可被任意切分，存在指数级回溯风险")
 
@@ -549,30 +588,31 @@ def analyze_regex_safety(pattern: str) -> list[str]:
                 if _has_quantified_overlap(sub):
                     risks.append("重叠选择支被量词修饰（如 (?:a|aa)+），存在指数级回溯风险")
 
-                # 递归分析子模式
-                _walk(sub, depth + 1)
+                # 量词内包含反向引用（如 (?:\1)+ / (a+\1)+）或紧随量词的 \1+（如 ^(a+)\1+$）：
+                # 捕获内容长度可变且需逐种切分回填匹配，回溯组合爆炸
+                if _has_backref(sub):
+                    risks.append("反向引用与量词组合（如 \\1+ 或组内含反向引用），存在指数级回溯风险")
 
-            # 子组 / 捕获组
+                # 递归分析子模式
+                _walk(sub, cur_quant_depth)
+
+            # 子组 / 捕获组（非量词直接修饰的普通子组不改变量词深度基线）
             elif op == _sre_parse.SUBPATTERN:
                 sub_args = av
                 if isinstance(sub_args, tuple) and len(sub_args) >= 4:
-                    _walk(sub_args[3], depth + 1)
+                    _walk(sub_args[3], quant_depth)
 
-            # 交替分支 (a|b)：检查重叠
+            # 交替分支 (a|b)：逐分支递归
             elif op == _sre_parse.BRANCH:
                 branches = av
                 if isinstance(branches, tuple) and len(branches) >= 2:
                     for branch in branches[1]:
-                        if hasattr(branch, "__iter__"):
-                            _walk(
-                                branch if hasattr(branch, "__len__") else [branch],
-                                depth + 1,
-                            )
+                        _walk(branch, quant_depth)
 
     _walk(parsed)
 
-    # 4. 量词总数检查
-    total_quantifiers = len([item for item in parsed if item[0] in (_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT)])
+    # 4. 量词总数检查（递归统计全部层级）
+    total_quantifiers = _count_quantifiers(parsed)
     if total_quantifiers > _MAX_TOTAL_QUANTIFIERS:
         risks.append(f"量词总数 {total_quantifiers} > {_MAX_TOTAL_QUANTIFIERS}")
 
@@ -651,6 +691,9 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
     errors: list[str] = []
     warnings: list[str] = []
 
+    if not isinstance(data, dict):
+        return ["context.json 顶层应为对象（dict）"]
+
     # --- 顶层必填字段 ---
     for field in ("character", "slug", "annotated_lines", "stats"):
         if field not in data:
@@ -659,21 +702,31 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
     # --- schema_version ---
     if "schema_version" not in data:
         warnings.append("缺少 schema_version 字段，建议添加以支持版本化校验")
+    elif not isinstance(data["schema_version"], str) or not re.fullmatch(r"\d+\.\d+\.\d+", data["schema_version"]):
+        errors.append(f"schema_version 格式无效: {data['schema_version']!r}，应为 x.y.z")
     elif data["schema_version"] != _CONTEXT_SCHEMA_VERSION:
         warnings.append(
             f"schema_version={data['schema_version']} != 当前版本 {_CONTEXT_SCHEMA_VERSION}，可能存在不兼容"
         )
 
-    # --- slug 格式 ---
-    slug = data.get("slug", "")
-    if slug and not _SLUG_FORMAT_RE.match(slug):
-        errors.append(f"slug 格式无效: {slug!r}，应为小写字母数字+连字符")
+    # --- character 类型与非空 ---
+    if "character" in data:
+        character = data["character"]
+        if not isinstance(character, str) or not character.strip():
+            errors.append("character 应为非空字符串")
+
+    # --- slug 类型与格式 ---
+    if "slug" in data:
+        slug = data["slug"]
+        if not isinstance(slug, str) or not _SLUG_FORMAT_RE.fullmatch(slug):
+            errors.append(f"slug 格式无效: {slug!r}，应为非空小写字母数字+连字符")
 
     # --- annotated_lines ---
     lines = data.get("annotated_lines", [])
-    if not isinstance(lines, list):
+    if "annotated_lines" in data and not isinstance(lines, list):
         errors.append("annotated_lines 应为数组")
-    else:
+    elif isinstance(lines, list):
+        valid_sources = {"voice", "story", "archive"}
         for i, line in enumerate(lines):
             if not isinstance(line, dict):
                 errors.append(f"annotated_lines[{i}] 应为对象")
@@ -684,45 +737,76 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
                 if field not in line:
                     errors.append(f"annotated_lines[{i}] 缺少必填字段: {field}")
 
-            # id 格式
-            line_id = line.get("id", "")
-            if line_id and not _LINE_ID_RE.match(line_id):
-                errors.append(f"annotated_lines[{i}].id 格式无效: {line_id!r}")
+            # id 格式（必须为字符串）
+            if "id" in line:
+                line_id = line["id"]
+                if not isinstance(line_id, str) or not _LINE_ID_RE.match(line_id):
+                    errors.append(f"annotated_lines[{i}].id 格式无效: {line_id!r}，应如 V000/S000/A000")
+
+            # text 类型
+            if "text" in line and not isinstance(line["text"], str):
+                errors.append(f"annotated_lines[{i}].text 应为字符串")
 
             # source 枚举
-            source = line.get("source", "")
-            valid_sources = {"voice", "story", "archive"}
-            if source and source not in valid_sources:
-                errors.append(f"annotated_lines[{i}].source={source!r} 不在有效值 {valid_sources} 中")
+            if "source" in line:
+                source = line["source"]
+                if not isinstance(source, str) or source not in valid_sources:
+                    errors.append(f"annotated_lines[{i}].source={source!r} 不在有效值 {valid_sources} 中")
 
-            # context 必填
-            ctx = line.get("context")
-            if isinstance(ctx, dict):
-                if "phase" not in ctx:
-                    errors.append(f"annotated_lines[{i}].context 缺少必填字段: phase")
-                confidence = ctx.get("phase_confidence")
-                if confidence is not None and confidence not in ("high", "medium", "low", "unknown"):
-                    errors.append(
-                        f"annotated_lines[{i}].context.phase_confidence={confidence!r} 不在 high/medium/low/unknown 中"
-                    )
-                scope = ctx.get("phase_scope")
-                if scope is not None and scope not in ("line", "corpus", "prior"):
-                    errors.append(f"annotated_lines[{i}].context.phase_scope={scope!r} 不在 line/corpus/prior 中")
-            elif ctx is None:
-                errors.append(f"annotated_lines[{i}].context 为 null")
+            # context 必填且为 dict
+            if "context" in line:
+                ctx = line["context"]
+                if not isinstance(ctx, dict):
+                    errors.append(f"annotated_lines[{i}].context 应为对象")
+                else:
+                    if "phase" not in ctx:
+                        errors.append(f"annotated_lines[{i}].context 缺少必填字段: phase")
+                    elif not isinstance(ctx["phase"], str) or not ctx["phase"]:
+                        errors.append(f"annotated_lines[{i}].context.phase 应为非空字符串")
+                    confidence = ctx.get("phase_confidence")
+                    if confidence is not None and confidence not in ("high", "medium", "low", "unknown"):
+                        errors.append(
+                            f"annotated_lines[{i}].context.phase_confidence={confidence!r} "
+                            "不在 high/medium/low/unknown 中"
+                        )
+                    scope = ctx.get("phase_scope")
+                    if scope is not None and scope not in ("line", "corpus", "prior"):
+                        errors.append(f"annotated_lines[{i}].context.phase_scope={scope!r} 不在 line/corpus/prior 中")
+                    for opt_str in ("scene", "preceding_event", "situation_type", "phase_source"):
+                        if opt_str in ctx and not isinstance(ctx[opt_str], str):
+                            errors.append(f"annotated_lines[{i}].context.{opt_str} 应为字符串")
+                    if (
+                        "interlocutor" in ctx
+                        and ctx["interlocutor"] is not None
+                        and not isinstance(ctx["interlocutor"], str)
+                    ):
+                        errors.append(f"annotated_lines[{i}].context.interlocutor 应为字符串或 null")
 
-            # speech_acts：必须是对象数组（每项含 type）；字符串数组是 3.6 之前的旧格式
+            # narration 若存在必须是字符串数组
+            narration = line.get("narration")
+            if narration is not None and (
+                not isinstance(narration, list) or any(not isinstance(n, str) for n in narration)
+            ):
+                errors.append(f"annotated_lines[{i}].narration 应为字符串数组")
+
+            # speech_acts：必须是对象数组（每项含字符串 type）
             speech_acts = line.get("speech_acts")
             if speech_acts is not None:
                 if not isinstance(speech_acts, list):
                     errors.append(f"annotated_lines[{i}].speech_acts 应为数组")
                 else:
                     for j, act in enumerate(speech_acts):
-                        if not isinstance(act, dict) or not act.get("type"):
-                            errors.append(f"annotated_lines[{i}].speech_acts[{j}] 应为含 type 的对象")
+                        if not isinstance(act, dict) or not isinstance(act.get("type"), str) or not act["type"]:
+                            errors.append(f"annotated_lines[{i}].speech_acts[{j}] 应为含非空字符串 type 的对象")
                             break
 
+            emotion = line.get("emotion")
+            if emotion is not None and not isinstance(emotion, dict):
+                errors.append(f"annotated_lines[{i}].emotion 应为对象")
+
     # --- stats ---
+    if "stats" in data and not isinstance(data.get("stats"), dict):
+        errors.append("stats 应为对象")
     stats = data.get("stats")
     if isinstance(stats, dict):
         for field in ("total_lines", "source_distribution", "phase_distribution"):
@@ -730,8 +814,48 @@ def validate_context(data: dict, strict: bool = False) -> list[str]:
                 errors.append(f"stats 缺少必填字段: {field}")
 
         total = stats.get("total_lines")
-        if isinstance(total, int) and total != len(lines):
+        if "total_lines" in stats and (isinstance(total, bool) or not isinstance(total, int) or total < 0):
+            errors.append(f"stats.total_lines 应为非负整数: {total!r}")
+        elif isinstance(total, int) and isinstance(lines, list) and total != len(lines):
             warnings.append(f"stats.total_lines={total} != annotated_lines 实际长度 {len(lines)}")
+
+        for dist_key in (
+            "source_distribution",
+            "phase_distribution",
+            "situation_distribution",
+            "interlocutor_distribution",
+        ):
+            dist = stats.get(dist_key)
+            if dist is not None and (
+                not isinstance(dist, dict) or any(isinstance(v, bool) or not isinstance(v, int) for v in dist.values())
+            ):
+                errors.append(f"stats.{dist_key} 应为整数计数字典")
+
+    # --- timeline（若存在）---
+    timeline = data.get("timeline")
+    if timeline is not None:
+        if not isinstance(timeline, list):
+            errors.append("timeline 应为数组")
+        else:
+            for i, item in enumerate(timeline):
+                if not isinstance(item, dict):
+                    errors.append(f"timeline[{i}] 应为对象")
+                    continue
+                if not isinstance(item.get("id"), str) or not item["id"]:
+                    errors.append(f"timeline[{i}].id 应为非空字符串")
+                if not isinstance(item.get("label"), str):
+                    errors.append(f"timeline[{i}].label 应为字符串")
+
+    # --- phase_profile（若存在）---
+    profile = data.get("phase_profile")
+    if profile is not None:
+        if not isinstance(profile, dict):
+            errors.append("phase_profile 应为对象或 null")
+        else:
+            if "confidence" in profile and profile["confidence"] not in ("high", "medium", "low"):
+                errors.append(f"phase_profile.confidence={profile['confidence']!r} 不在 high/medium/low 中")
+            if "scope" in profile and profile["scope"] not in ("corpus", "prior"):
+                errors.append(f"phase_profile.scope={profile['scope']!r} 不在 corpus/prior 中")
 
     return errors + warnings if strict else errors
 

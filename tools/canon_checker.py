@@ -781,14 +781,21 @@ def rate_source_reliability(source_label: str) -> str:
 # ──────────────────────────────────────────────
 
 
-def load_sources(filepaths: list[str]) -> list[tuple[str, str]]:
-    """加载多个来源文件"""
+def load_sources(filepaths: list[str], *, skip_missing: bool = False) -> list[tuple[str, str]]:
+    """加载多个来源文件。
+
+    默认遇到不存在或非普通文件的路径直接抛出 :class:`FileNotFoundError`，
+    避免调用方漏传/写错路径时只拿到一半来源却继续产出「交叉验证通过」报告。
+    确需容错跳过缺失文件的场景须显式传 ``skip_missing=True``（会打印警告）。
+    """
     sources = []
     for fp in filepaths:
         path = Path(fp)
-        if not path.exists():
-            print(f"警告：文件不存在 {fp}，已跳过", file=sys.stderr)
-            continue
+        if not path.is_file():
+            if skip_missing:
+                print(f"警告：文件不存在 {fp}，已跳过（skip_missing=True）", file=sys.stderr)
+                continue
+            raise FileNotFoundError(f"来源文件不存在或不是普通文件: {fp}")
         content = read_text_utf8(path)
         sources.append((content, path.name))
     return sources
@@ -816,8 +823,21 @@ def main():
     parser.add_argument("--sources", nargs="+", required=True, help="来源文件路径（支持多个）")
     parser.add_argument("--output", help="输出文件路径（默认 stdout）")
     parser.add_argument("--misconceptions", help="自定义误解库 JSON 文件路径")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="严格模式：存在跨来源冲突、误区警告、通用误解警告或角色一致性 error 时以退出码 1 结束（报告仍会写出）",
+    )
 
     args = parser.parse_args()
+
+    # 用户显式传入的 --sources 若含不存在或不可读的文件，必须明确报错（退出码 2），
+    # 不能静默丢一半来源后继续出一份「看起来通过」的报告。
+    # 此处预检为给出统一友好的 CLI 用法错误（退出码 2）；load_sources() 本身亦默认拒绝缺失文件。
+    for fp in args.sources:
+        cli.require_input_file(fp, f"来源文件（{fp}）")
+    if args.misconceptions:
+        cli.require_input_file(args.misconceptions, "自定义误解库文件")
 
     # 加载误解库
     misconceptions = load_misconceptions(args.misconceptions)
@@ -826,7 +846,7 @@ def main():
 
     if not sources:
         print("错误：未找到任何有效来源文件", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(cli.EXIT_FAILURE)
 
     # 提取所有声明
     all_claims = []
@@ -906,7 +926,19 @@ def main():
         atomic_write_text(args.output, text)
         print(f"验证报告已写入 {args.output}", file=sys.stderr)
     else:
-        print(text)
+        cli.safe_print(text)
+
+    if args.strict:
+        error_consistency = sum(
+            1 for iss in consistency_issues if isinstance(iss, dict) and iss.get("severity") == "error"
+        )
+        if conflicted > 0 or all_warnings or all_generic_warnings or error_consistency > 0:
+            print(
+                f"错误：严格模式校验未通过（conflicted={conflicted}，误区警告={len(all_warnings)}，"
+                f"通用模式警告={len(all_generic_warnings)}，角色一致性 error={error_consistency}）",
+                file=sys.stderr,
+            )
+            sys.exit(cli.EXIT_FAILURE)
 
 
 if __name__ == "__main__":

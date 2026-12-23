@@ -19,11 +19,11 @@
 
 import argparse
 import hashlib
+import html
 import json
 import re
 import sys
 import time
-import urllib.error
 from pathlib import Path
 from typing import Any, TypedDict, cast
 from urllib.parse import quote
@@ -35,9 +35,12 @@ if str(_TOOLS_DIR) not in sys.path:
 
 import assets
 import cli
+from _pinyin_chars import CHAR_PINYIN, EXTRA_WORD_PINYIN
+from constants import SLUG_RE
 from prts_client import fetch_page_wikitext as _prts_fetch_wikitext
+from prts_client import is_offline as _prts_is_offline
 from prts_client import prts_api_get
-from shared_utils import atomic_write_text, load_json_safe, read_text_utf8, setup_logging
+from shared_utils import atomic_write_text, load_json_safe, read_text_utf8, setup_logging, validate_slug
 
 logger = setup_logging("game_data_parser")
 
@@ -111,18 +114,25 @@ OPERATOR_SCHEMA = {
 def _get_page_wikitext(title: str) -> str | None:
     """通过 prts_client 获取页面 wikitext 内容
 
+    区分「页面不存在」与「网络失败」的耗时行为：页面不存在（missing 标记）立即返回 None，
+    不再用不带 redirects 的请求反复查询；离线模式下直接短路不触网。
+
     Args:
         title: 页面标题（如 "阿米娅"、"魔王"）
 
     Returns:
         Wikitext 字符串，页面不存在或获取失败时返回 None
     """
-    # 优先使用 prts_client 的 parse API（自动跟随 redirect）
-    wikitext: str | None = _prts_fetch_wikitext(title, follow_redirects=True)
+    title = (title or "").strip()
+    if not title or _prts_is_offline():
+        return None
+
+    # 优先使用 prts_client 的 parse API（自动跟随 redirect，prts_api_get 内部已有重试）
+    wikitext: str = _prts_fetch_wikitext(title, follow_redirects=True)
     if wikitext:
         return wikitext
 
-    # fallback: 通过 revisions API 检查页面是否存在
+    # fallback: 通过 revisions API 检查页面是否存在（跟随 redirect，兼容两种 formatversion）
     data = prts_api_get(
         {
             "action": "query",
@@ -130,17 +140,33 @@ def _get_page_wikitext(title: str) -> str | None:
             "prop": "revisions",
             "rvprop": "content",
             "rvlimit": "1",
+            "redirects": "1",
         }
     )
-    pages = data.get("query", {}).get("pages", {})
-    for _page_id, page in pages.items():
-        if "missing" in page:
+    if not data:
+        return None
+    query = data.get("query")
+    raw_pages = query.get("pages", {}) if isinstance(query, dict) else {}
+    pages_iter: list[object] = (
+        list(raw_pages.values())
+        if isinstance(raw_pages, dict)
+        else (list(raw_pages) if isinstance(raw_pages, list) else [])
+    )
+    for page_obj in pages_iter:
+        if not isinstance(page_obj, dict):
+            continue
+        if "missing" in page_obj or "invalid" in page_obj:
             return None
-        revisions = page.get("revisions", [])
-        if revisions:
-            page_content: str = revisions[0].get("*", "")
-            return page_content
-
+        revisions = page_obj.get("revisions", [])
+        if isinstance(revisions, list) and revisions and isinstance(revisions[0], dict):
+            rev = revisions[0]
+            content = rev.get("*")
+            if not isinstance(content, str):
+                slots = rev.get("slots")
+                main = slots.get("main") if isinstance(slots, dict) else None
+                if isinstance(main, dict):
+                    content = main.get("*") or main.get("content")
+            return content if isinstance(content, str) else None
     return None
 
 
@@ -162,55 +188,43 @@ def _extract_template_body(wikitext: str, template_name: str) -> str | None:
     Returns:
         模板主体文本（含 | 字段行），未找到时返回 None
     """
-    # 构建模板开始标记的转义正则
+    # 先剔除 HTML 注释（避免把被注释掉的模板当作有效模板解析）
+    text = re.sub(r"<!--.*?-->", "", wikitext, flags=re.DOTALL)
+
+    # 构建模板开始标记的转义正则（允许 {{ 与模板名间有空格，模板名后须为 |、空白或 }}，防误配 CharinfoV20）
     escaped_name = re.escape(template_name)
-    # 支持两种格式: {{TemplateName\n...}} 和 {{TemplateName|...}}
-    start_pattern = re.compile(r"\{\{" + escaped_name + r"(?:\s*\n|\s*\|)")
-    start_match = start_pattern.search(wikitext)
+    start_pattern = re.compile(r"\{\{\s*" + escaped_name + r"(?=\s*[|\n}]|$)")
+    start_match = start_pattern.search(text)
     if not start_match:
         return None
 
-    # 判断模板名后紧跟的是换行还是 |
-    matched_suffix = start_match.group(0)
-    starts_with_pipe = matched_suffix.endswith("|")
-
-    # 从模板开始位置计数大括号深度
-    pos = start_match.end()  # 跳过 {{TemplateName\n 或 {{TemplateName|
-    depth = 1  # 已经进入了第一层 {{
+    # 不消费后面的分隔符：body 原样保留首字符 `|` 或换行，统一由字段切分器处理
+    pos = start_match.end()
+    depth = 1
     body_start = pos
-    max_depth = 50  # 防止恶意嵌套导致长时间运行
+    max_depth = 50
 
-    while pos < len(wikitext) and depth > 0:
-        # 查找下一个 {{ 或 }}
-        next_open = wikitext.find("{{", pos)
-        next_close = wikitext.find("}}", pos)
+    while pos < len(text) and depth > 0:
+        next_open = text.find("{{", pos)
+        next_close = text.find("}}", pos)
 
         if next_close == -1:
-            # 没有找到闭合，返回已匹配的内容
-            break
+            return None
 
         if next_open != -1 and next_open < next_close:
-            # 先遇到 {{
             depth += 1
             if depth > max_depth:
                 logger.warning("模板嵌套深度超过 %d，可能为异常数据", max_depth)
-                break
+                return None
             pos = next_open + 2
         else:
-            # 先遇到 }}
             depth -= 1
             pos = next_close + 2
             if depth == 0:
-                # 模板闭合，返回内部内容
-                body = wikitext[body_start:next_close]
-                # 如果模板名后紧跟的是 |（如 {{TemplateName|...}}），
-                # 补回开头的 |，使解析逻辑与 {{TemplateName\n|...}} 一致
-                if starts_with_pipe and not body.startswith("|"):
-                    body = "|" + body
-                return body
+                return text[body_start:next_close]
 
-    # 未找到完整闭合，返回可能不完整的匹配
-    return wikitext[body_start:pos] if depth <= 0 else None
+    # 未找到完整闭合：返回 None，不把越界的半截模板字段混进解析结果
+    return None
 
 
 def _find_template_close(text: str, open_idx: int) -> int:
@@ -238,24 +252,38 @@ def _find_template_close(text: str, open_idx: int) -> int:
 
 
 def _split_template_args(body: str) -> list[str]:
-    """按顶层 ``|`` 切分模板参数，忽略嵌套模板内部的 ``|``。"""
+    """按顶层 ``|`` 切分模板参数，忽略嵌套模板 ``{{}}`` 和内链 ``[[]]`` 内部的 ``|``"""
     args: list[str] = []
     cur: list[str] = []
     depth = 0
+    link_depth = 0
     i = 0
-    while i < len(body):
+    n = len(body)
+    while i < n:
         if body.startswith("{{", i):
             depth += 1
             cur.append("{{")
             i += 2
             continue
         if body.startswith("}}", i):
-            depth -= 1
+            if depth > 0:
+                depth -= 1
             cur.append("}}")
             i += 2
             continue
+        if body.startswith("[[", i):
+            link_depth += 1
+            cur.append("[[")
+            i += 2
+            continue
+        if body.startswith("]]", i):
+            if link_depth > 0:
+                link_depth -= 1
+            cur.append("]]")
+            i += 2
+            continue
         ch = body[i]
-        if ch == "|" and depth == 0:
+        if ch == "|" and depth == 0 and link_depth == 0:
             args.append("".join(cur))
             cur = []
             i += 1
@@ -266,15 +294,40 @@ def _split_template_args(body: str) -> list[str]:
     return args
 
 
+def _parse_template_kv(body: str) -> dict[str, str]:
+    """把模板主体解析为顶层 ``key=value`` 字典（支持单行多字段、任意字段顺序，忽略无 ``=`` 的裸参数）"""
+    s = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL).strip()
+    if s.startswith("{{"):
+        m = re.match(r"^\{\{\s*[^{}|\s]+\s*", s)
+        if m:
+            s = s[m.end() :]
+    s = s.lstrip()
+    if s.startswith("|"):
+        s = s[1:]
+    kv: dict[str, str] = {}
+    for part in _split_template_args(s):
+        if "=" not in part:
+            continue
+        key, _, value = part.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if key and not key.startswith("{") and "\n" not in key:
+            kv[key] = value
+    return kv
+
+
 _DRNAME_DEFAULT = "博士"
 
 
 def _template_to_text(name: str, args: list[str]) -> str:
     """把单个模板转换成可读文本。
 
+    - ``{{!}}`` → 字面竖线 ``|``
     - ``{{DrName|前缀=Dr.|后缀=}}`` → 拼接前后缀（默认「博士」）
     - 其它模板 → 取最后一个不含 ``=`` 的参数作为显示文本，否则丢弃
     """
+    if name.strip() == "!":
+        return "|"
     if name.strip() in ("DrName", "PlayerName"):
         values: dict[str, str] = {}
         for arg in args:
@@ -328,8 +381,20 @@ def clean_wikitext(raw: str) -> str:
     # 展开/移除模板调用（支持嵌套；DrName 等变量还原为可读文本）
     text = _render_templates(text)
 
-    # 移除 Wiki 链接标记 [[...|显示文本]] → 显示文本
-    text = re.sub(r"\[\[([^|\]]*\|)?([^\]]*)\]\]", r"\2", text)
+    # 换行标签先转为换行（必须在去 HTML 标签之前做，否则两段话会挤在一起）
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+
+    # 移除 Wiki 链接标记 [[...|显示文本]] → 显示文本（由内向外多轮展开，支持嵌套链接）
+    def _replace_link(match: re.Match[str]) -> str:
+        inner = match.group(1)
+        _target, sep, disp = inner.partition("|")
+        return disp if sep else inner
+
+    for _ in range(4):
+        new_text = re.sub(r"\[\[([^[\]]*)\]\]", _replace_link, text)
+        if new_text == text:
+            break
+        text = new_text
 
     # 移除加粗/斜体标记
     text = re.sub(r"'{2,5}", "", text)
@@ -337,35 +402,79 @@ def clean_wikitext(raw: str) -> str:
     # 移除 HTML 标签
     text = re.sub(r"<[^>]+>", "", text)
 
-    # 清理多余空白
+    # 还原 HTML 实体（&nbsp; / &amp; 等）并清理多余空白
+    text = html.unescape(text).replace("\xa0", " ")
+    text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     text = text.strip()
 
     return text
 
 
-def _clean_voice_line(raw: str) -> str:
-    """从语音台词中提取中文文本，移除 VoiceData 模板标记
+_VOICE_LANG_LABELS = ("中文", "日文", "日文1", "英文", "英语", "韩文", "韩语", "粤语", "方言")
 
-    ``|台词1={{VoiceData/word|中文|{{DrName|前缀=Dr.}}，你好}}`` 这类嵌套
-    写法必须按括号配对取值；旧实现用非贪婪正则，会在内层 ``}}`` 处截断，
-    把整句变成 ``{{DrName|前缀=Dr.``。
+
+def _extract_voice_block_lang_text(parts: list[str]) -> tuple[str, str]:
+    """从 ``VoiceData/word`` 模板的参数列表（不含模板名）解析 ``(语种标签, 文本)``"""
+    named: dict[str, str] = {}
+    positional: list[str] = []
+    for arg in parts:
+        key, sep, val = arg.partition("=")
+        # 仅白名单键视为命名参数，避免把台词里天然的 "=" 误判成 key=value
+        if sep and key.strip() in ("lang", "语种", "text", "文本", *_VOICE_LANG_LABELS[:7]):
+            named[key.strip()] = val.strip()
+        else:
+            positional.append(arg.strip())
+
+    block_lang = str(named.get("lang") or named.get("语种") or "").strip()
+    block_text = str(named.get("text") or named.get("文本") or "").strip()
+
+    if not positional and not block_text:
+        for lbl in _VOICE_LANG_LABELS:
+            if lbl in named and named[lbl]:
+                return lbl, named[lbl]
+        return block_lang, block_text
+
+    if positional and positional[0] in _VOICE_LANG_LABELS:
+        if not block_lang:
+            block_lang = positional[0]
+        if len(positional) >= 2 and not block_text:
+            block_text = "|".join(positional[1:])
+    elif positional and not block_text:
+        block_text = "|".join(positional)
+    return block_lang, block_text
+
+
+def _clean_voice_line(raw: str, lang: str = "zh") -> str:
+    """从语音台词中提取指定语言文本，移除 VoiceData 模板标记
+
+    真实语音页 ``|台词1=`` 常把 ``中文 / 日文 / 英文`` 多个 ``{{VoiceData/word}}`` 首尾相连写在同一行；
+    本函数逐个按括号配对扫描所有块，优先挑选目标语言块（zh→中文，en→英文/英语），找不到时回退首块。
     """
-    raw = raw.strip()
-    start = raw.find("{{VoiceData/word")
-    if start != -1:
-        end = _find_template_close(raw, start)
-        if end != -1:
-            parts = _split_template_args(raw[start + 2 : end - 2])
-            zh_text: str | None = None
-            for i in range(1, len(parts) - 1):
-                if parts[i].strip() == "中文":
-                    zh_text = parts[i + 1]
-                    break
-            if zh_text is None and len(parts) >= 3:
-                zh_text = parts[2]
-            if zh_text and zh_text.strip():
-                return clean_wikitext(zh_text).strip()
+    raw = (raw or "").strip()
+    target_labels = ("中文",) if lang.lower().startswith("zh") else ("英文", "英语")
+
+    blocks: list[tuple[str, str]] = []
+    pos = 0
+    pattern = re.compile(r"\{\{\s*VoiceData/word(?=\s*[|}])")
+    while True:
+        m = pattern.search(raw, pos)
+        if not m:
+            break
+        end = _find_template_close(raw, m.start())
+        if end == -1:
+            break
+        parts = _split_template_args(raw[m.start() + 2 : end - 2])
+        block_lang, block_text = _extract_voice_block_lang_text(parts[1:])
+        if block_text:
+            blocks.append((block_lang, block_text))
+        pos = end
+
+    for blk_lang, blk_text in blocks:
+        if blk_lang in target_labels and blk_text.strip():
+            return clean_wikitext(blk_text).strip()
+    if blocks and blocks[0][1].strip():
+        return clean_wikitext(blocks[0][1]).strip()
     # fallback：直接清洗
     return clean_wikitext(raw)
 
@@ -391,21 +500,31 @@ def parse_prts_operator_name(name: str) -> dict[str, str]:
 # ──────────────────────────────────────────────
 
 
-def _extract_charinfo(wikitext: str) -> dict[str, Any]:
-    """
-    从干员页面的 CharinfoV2 或 Charinfo 模板中提取基本信息
-    """
+def _extract_kv_mapped_fields(
+    wikitext: str, template_names: tuple[str, ...], field_map: dict[str, str]
+) -> dict[str, Any]:
+    """按候选模板名顺序提取首个可用模板的键值字段，统一经 ``clean_wikitext`` 清洗"""
     info: dict[str, Any] = {}
-
-    # 使用深度计数匹配，正确处理嵌套 {{}}
-    # 拆分为精确匹配，避免 Charinfo 误匹配 CharinfoV2 的内容
-    fields = _extract_template_body(wikitext, "CharinfoV2")
-    if not fields:
-        fields = _extract_template_body(wikitext, "Charinfo")
-    if not fields:
+    for tpl in template_names:
+        body = _extract_template_body(wikitext, tpl)
+        if not body:
+            continue
+        kv = _parse_template_kv(body)
+        if not kv:
+            continue
+        for zh_key, en_key in field_map.items():
+            raw_val = kv.get(zh_key)
+            if raw_val is None:
+                continue
+            value = clean_wikitext(raw_val).strip()
+            if value and value != "未公开" and en_key not in info:
+                info[en_key] = value
         return info
+    return info
 
-    # 字段映射：wikitext key → output key
+
+def _extract_charinfo(wikitext: str) -> dict[str, Any]:
+    """从干员页面的 CharinfoV2 或 Charinfo 模板中提取基本信息（支持单行多字段与字段乱序）"""
     field_map = {
         "干员名": "name_zh",
         "干员外文名": "name_en",
@@ -419,45 +538,13 @@ def _extract_charinfo(wikitext: str) -> dict[str, Any]:
         "画师": "artist",
         "中文配音": "cv_zh",
     }
-
-    # 预编译清洗正则，避免循环内重复编译
-    _COLOR_RE = re.compile(r"\{\{color\|[^|]*\|([^}]*)\}\}")  # noqa: N806  (模块常量风格)
-    _TEMPLATE_RE = re.compile(r"\{\{[^{}]*\}\}")  # noqa: N806  (模块常量风格)
-    _WIKILINK_RE = re.compile(r"\[\[([^|\]]*\|)?([^\]]*)\]\]")  # noqa: N806  (模块常量风格)
-
-    for line in fields.split("\n"):
-        line = line.strip()
-        if not line.startswith("|"):
-            continue
-        # 去掉前导 |
-        line = line[1:]
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
-
-        if key in field_map and value:
-            output_key = field_map[key]
-            # 清洗模板标记（使用预编译正则）
-            value = _COLOR_RE.sub(r"\1", value)
-            value = _TEMPLATE_RE.sub("", value)
-            value = _WIKILINK_RE.sub(r"\2", value)
-            value = value.strip()
-            if value:
-                info[output_key] = value
-
-    return info
+    return _extract_kv_mapped_fields(wikitext, ("CharinfoV2", "Charinfo"), field_map)
 
 
 def _extract_enemy_info(wikitext: str) -> dict[str, Any]:
-    """
-    从敌人/NPC 页面的 敌人信息 模板中提取基本信息
-    （适用于特蕾西娅等非干员角色）
-    """
+    """从敌人/NPC 页面的 {{敌人信息/xxx}} 模板中提取基本信息（适用于特蕾西娅等非干员角色）"""
     info: dict[str, Any] = {}
-
-    # 匹配 {{敌人信息/xxx ... }}，使用深度计数处理嵌套
-    # 先找出所有敌人信息模板的名称
-    template_name_match = re.search(r"\{\{敌人信息/([a-z0-9]+)\s*\n", wikitext)
+    template_name_match = re.search(r"\{\{\s*敌人信息/([A-Za-z0-9_-]+)(?=\s*[|\n}])", wikitext)
     if not template_name_match:
         return info
 
@@ -466,6 +553,7 @@ def _extract_enemy_info(wikitext: str) -> dict[str, Any]:
     if not fields:
         return info
 
+    kv = _parse_template_kv(fields)
     field_map = {
         "名称": "name_zh",
         "地位级别": "threat_level",
@@ -474,126 +562,101 @@ def _extract_enemy_info(wikitext: str) -> dict[str, Any]:
         "攻击方式": "attack_type",
         "种类": "race",
     }
+    for zh_key, en_key in field_map.items():
+        raw_val = kv.get(zh_key)
+        if raw_val is not None:
+            value = clean_wikitext(raw_val).strip()
+            if value:
+                info[en_key] = value
 
-    for line in fields.split("\n"):
-        line = line.strip()
-        if not line.startswith("|"):
-            continue
-        line = line[1:]
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if key in field_map and value:
-            value = re.sub(r"\{\{color\|[^|]*\|([^}]*)\}\}", r"\1", value)
-            value = re.sub(r"\{\{[^{}]*\}\}", "", value)
-            value = re.sub(r"\[\[([^|\]]*\|)?([^\]]*)\]\]", r"\2", value)
-            info[field_map[key]] = value.strip()
-
-    # 从能力字段提取行为描述
-    ability_match = re.search(r"\|能力\s*=\s*(.*?)(?=\n\||\n?\}\})", fields, re.DOTALL)
-    if ability_match:
-        ability_text = ability_match.group(1).strip()
-        ability_text = re.sub(r"\{\{color\|[^|]*\|([^}]*)\}\}", r"\1", ability_text)
-        ability_text = re.sub(r"\{\{[^{}]*\}\}", "", ability_text)
-        ability_text = re.sub(r"<br\s*/?>", "\n", ability_text)
-        info["abilities_raw"] = ability_text.strip()
+    raw_ability = kv.get("能力", "").strip()
+    if raw_ability:
+        ability_text = clean_wikitext(raw_ability).strip()
+        if ability_text:
+            info["abilities_raw"] = ability_text
 
     return info
 
 
 def _extract_archives(wikitext: str) -> list[dict[str, Any]]:
-    """
-    从干员档案模板中提取档案文本
+    """从干员档案模板中提取档案文本（兼容字段乱序、条件行位置变化、单行模板与嵌套标记）"""
+    archives: list[dict[str, Any]] = []
 
-    格式: {{人员档案 |档案1=标题 |档案1文本=内容 ...}}
-    """
-    archives = []
-
-    # 匹配 {{人员档案 ... }}，使用深度计数处理嵌套
     fields = _extract_template_body(wikitext, "人员档案")
-    if not fields:
-        # fallback：尝试旧格式 ==干员档案== 区域
+    if fields is None:
+        # fallback：尝试旧格式 ==干员档案== 区域（支持文件末尾闭合、不硬截断 [:500]）
         archive_section = re.search(
-            r"==\s*干员档案\s*==\n(.*?)(?=\n==[^=])",
+            r"={2,}\s*干员档案\s*={2,}[ \t]*\r?\n(.*?)(?=\r?\n={2,}[^=]|\Z)",
             wikitext,
             re.DOTALL,
         )
         if archive_section:
-            archives.append(
-                {
-                    "index": 0,
-                    "title": "干员档案",
-                    "text": clean_wikitext(archive_section.group(1))[:500],
-                }
-            )
+            text = clean_wikitext(archive_section.group(1)).strip()
+            if text:
+                archives.append({"index": 0, "title": "干员档案", "text": text})
         return archives
 
-    # 提取所有档案条目
-    # 终止条件：下一个 |档案N= 或字符串末尾（_extract_template_body 已移除尾部 }}）
-    # 先检测是否存在档案字段
-    archive_keys = set(re.findall(r"\|档案(\d+)=", fields))
-    if not archive_keys:
-        return archives
+    kv = _parse_template_kv(fields)
+    archive_keys: set[int] = set()
+    for key in kv:
+        km = re.fullmatch(r"档案(\d+)", key)
+        if km:
+            archive_keys.add(int(km.group(1)))
 
-    archive_pattern = re.compile(
-        r"\|档案(\d+)=([^\n|]+)\s*\n\s*\|档案\1条件=[^\n]*\n\s*\|档案\1文本=(.*?)(?=\n\s*\|档案\d+=|$)",
-        re.DOTALL,
-    )
-    matched_indices = set()
-    for m in archive_pattern.finditer(fields):
-        idx = int(m.group(1))
-        matched_indices.add(str(idx))
-        title = m.group(2).strip()
-        text = m.group(3).strip()
-        text = re.sub(r"<br\s*/?>", "\n", text)
-        text = clean_wikitext(text)
+    matched_indices: set[int] = set()
+    for idx in sorted(archive_keys):
+        title = clean_wikitext(kv.get(f"档案{idx}", "")).strip()
+        raw_text = kv.get(f"档案{idx}文本") or kv.get(f"档案{idx}内容") or ""
+        text = clean_wikitext(raw_text).strip()
         if text:
             archives.append({"index": idx, "title": title, "text": text})
+            matched_indices.add(idx)
 
-    # 格式变动检测：预期字段存在但正则未匹配
     missed = archive_keys - matched_indices
     if missed:
         logger.warning(
-            "档案格式可能已变动：以下档案编号存在于模板中但正则未匹配到完整条目：%s。"
-            "请检查 PRTS Wiki 模板格式是否发生变化。",
-            sorted(missed, key=int),
+            "档案格式可能已变动：以下档案编号存在于模板中但未提取到正文：%s。请检查 PRTS Wiki 模板格式是否发生变化。",
+            sorted(missed),
         )
 
     return archives
 
 
-def _extract_voice_lines(wikitext: str) -> list[dict[str, str]]:
-    """
-    从语音记录模板中提取语音台词
+def _extract_voice_lines(wikitext: str, lang: str = "zh") -> list[dict[str, str]]:
+    """从语音记录模板中提取语音台词
 
-    格式: |标题1=xxx |台词1={{VoiceData/word|中文|内容}} ...
+    支持 {{VoiceTable|...}} 包裹或裸字段文本，兼容字段乱序、穿插 |条件N= / |触发类型N= 等行。
+    ``lang`` 指定提取目标语种（zh 提取中文，en 提取英文），未找到目标语种时回退首块文本。
     """
-    lines = []
+    container = _extract_template_body(wikitext, "VoiceTable")
+    source_text = container if container is not None else wikitext
+    kv = _parse_template_kv(source_text)
 
-    for m in re.finditer(
-        r"\|标题(\d+)\s*=\s*([^\n|]+)\s*\n\s*\|台词\1\s*=\s*(.*?)(?=\n\s*\|标题\d+=|\n\s*\|语音\d+=|$)",
-        wikitext,
-        re.DOTALL,
-    ):  # noqa: E501  (中文消息折行破坏可读性)
-        label = m.group(2).strip()
-        raw_text = m.group(3).strip()
-        text = _clean_voice_line(raw_text)
-        if text:
-            lines.append({"label": label, "text": text})
+    indices: set[int] = set()
+    for key in kv:
+        km = re.fullmatch(r"标题(\d+)", key)
+        if km:
+            indices.add(int(km.group(1)))
+
+    lines: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for idx in sorted(indices):
+        label = clean_wikitext(kv.get(f"标题{idx}", "")).strip()
+        raw_text = kv.get(f"台词{idx}", "").strip()
+        text = _clean_voice_line(raw_text, lang=lang) if raw_text else ""
+        if not text:
+            continue
+        key_pair = (label, text)
+        if key_pair in seen:
+            continue
+        seen.add(key_pair)
+        lines.append({"label": label, "text": text})
 
     return lines
 
 
 def _extract_profile_fields(wikitext: str) -> dict[str, Any]:
-    """
-    从 {{人员档案set}} 模板中提取基础档案字段（种族、出身地等）
-    """
-    info: dict[str, Any] = {}
-
-    fields = _extract_template_body(wikitext, "人员档案set")
-    if not fields:
-        return info
-
+    """从 {{人员档案set}} 模板中提取基础档案字段（种族、出身地等）"""
     field_map = {
         "性别": "gender",
         "战斗经验": "combat_experience",
@@ -604,48 +667,17 @@ def _extract_profile_fields(wikitext: str) -> dict[str, Any]:
         "矿石病感染情况": "infection_status",
         "是否感染者": "is_infected",
     }
-
-    for line in fields.split("\n"):
-        line = line.strip()
-        if not line.startswith("|"):
-            continue
-        line = line[1:]
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if key in field_map and value and value != "未公开":
-            info[field_map[key]] = value
-
-    return info
+    return _extract_kv_mapped_fields(wikitext, ("人员档案set",), field_map)
 
 
 def _extract_attribute_fields(wikitext: str) -> dict[str, Any]:
-    """
-    从 {{属性}} 模板提取属性信息（所属势力等）
-    """
-    info: dict[str, Any] = {}
-
-    fields = _extract_template_body(wikitext, "属性")
-    if not fields:
-        return info
-
+    """从 {{属性}} 模板提取属性信息（所属势力等）"""
     field_map = {
         "所属势力": "faction",
         "隐藏势力": "hidden_faction",
+        "所属组织": "faction",
     }
-
-    for line in fields.split("\n"):
-        line = line.strip()
-        if not line.startswith("|"):
-            continue
-        line = line[1:]
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if key in field_map and value:
-            info[field_map[key]] = value
-
-    return info
+    return _extract_kv_mapped_fields(wikitext, ("属性",), field_map)
 
 
 # ──────────────────────────────────────────────
@@ -665,27 +697,37 @@ def fetch_and_parse_prts(name: str, lang: str = "zh") -> OperatorData:
 
     Args:
         name: 角色名称（中文）
-        lang: 语言偏好
+        lang: 语言偏好（zh / en）
 
     Returns:
-        结构化角色数据 dict
+        结构化角色数据 dict；获取失败时返回带 ``success=False`` 与 ``error`` 的 dict
     """
+    name = (name or "").strip()
     result: dict[str, Any] = {
         **parse_prts_operator_name(name),
+        "name_zh": name,
         "source": "prts",
         "lang": lang,
     }
 
-    # Step 1: 获取主页面 wikitext
+    if _prts_is_offline():
+        result["success"] = False
+        result["error"] = "当前处于离线模式（ARKNIGHTS_OFFLINE=1），未请求 PRTS"
+        result["suggestion"] = "关闭 ARKNIGHTS_OFFLINE 环境变量，或改用 --source local 本地文件。"
+        return cast(OperatorData, result)
+
+    # Step 1: 获取主页面 wikitext（空串也视为失败）
     logger.info("正在从 PRTS Wiki 获取「%s」...", name)
     wikitext = _get_page_wikitext(name)
 
-    if wikitext is None:
-        result["error"] = f"PRTS Wiki 上未找到「{name}」页面"
+    if not wikitext:
+        result["success"] = False
+        result["error"] = f"无法从 PRTS Wiki 获取「{name}」页面内容（页面不存在或网络请求失败）"
         result["suggestion"] = (
             "可能原因：1) 角色名拼写有误；"
             "2) 该角色在 PRTS 上使用不同名称（如特蕾西娅的干员版为「魔王」）；"
-            "3) 该角色尚未有独立页面。"
+            "3) 网络连接异常或触发了请求限流；"
+            "4) 该角色尚未有独立页面。若网络不可用可改用 --source local。"
         )
         return cast(OperatorData, result)
 
@@ -694,16 +736,13 @@ def fetch_and_parse_prts(name: str, lang: str = "zh") -> OperatorData:
     result["page_type"] = page_type
 
     if page_type == "operator":
-        # 干员页面
         charinfo = _extract_charinfo(wikitext)
         result.update(charinfo)
 
-        # 提取属性（势力等）
         attrs = _extract_attribute_fields(wikitext)
         if attrs.get("faction") and not result.get("faction"):
             result["faction"] = attrs["faction"]
 
-        # 提取基础档案（种族、出身地等）
         profile = _extract_profile_fields(wikitext)
         for key, value in profile.items():
             if key == "race" and value and not result.get("race"):
@@ -711,38 +750,31 @@ def fetch_and_parse_prts(name: str, lang: str = "zh") -> OperatorData:
             elif not result.get(key):
                 result[key] = value
 
-        # 提取档案文本
         archives = _extract_archives(wikitext)
-        if archives:
-            result["archives"] = archives
+        result["archives"] = archives
 
-        # 提取语音（可能在子页面）
-        voice_lines = _extract_voice_lines(wikitext)
+        voice_lines = _extract_voice_lines(wikitext, lang=lang)
         if not voice_lines:
-            # 尝试从子页面获取
-            voice_lines = _fetch_voice_subpage(name)
-        if voice_lines:
-            result["voice_lines"] = voice_lines
+            voice_lines = _fetch_voice_subpage(name, lang=lang)
+        result["voice_lines"] = voice_lines
 
     elif page_type == "enemy":
-        # 敌人/NPC 页面
         enemy_info = _extract_enemy_info(wikitext)
         result.update(enemy_info)
 
-        # 尝试获取基础档案（部分敌人页面也有）
         profile = _extract_profile_fields(wikitext)
         for key, value in profile.items():
             if key == "race" and value and not result.get("race"):
                 result["race"] = value
             elif not result.get(key):
                 result[key] = value
+        result.setdefault("archives", [])
+        result.setdefault("voice_lines", [])
 
     else:
-        # 未知页面类型，尝试通用提取
         result["raw_length"] = len(wikitext)
         result["note"] = f"页面类型未识别（{page_type}），已提取基本元数据"
 
-        # 尝试提取任何看起来像角色信息的字段
         for pattern, key in [
             (r"\|\s*种族\s*=\s*([^\n|]+)", "race"),
             (r"\|\s*阵营\s*=\s*([^\n|]+)", "faction"),
@@ -751,37 +783,35 @@ def fetch_and_parse_prts(name: str, lang: str = "zh") -> OperatorData:
         ]:
             m = re.search(pattern, wikitext)
             if m and not result.get(key):
-                result[key] = m.group(1).strip()
+                result[key] = clean_wikitext(m.group(1)).strip()
+        result.setdefault("archives", _extract_archives(wikitext))
+        result.setdefault("voice_lines", _extract_voice_lines(wikitext, lang=lang))
 
+    result["success"] = True
     result["fetch_time"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     return cast(OperatorData, result)
 
 
 def _detect_page_type(wikitext: str) -> str:
-    """检测 PRTS 页面类型
-
-    使用精确枚举匹配模板名，避免脆弱的可选字符正则。
-    """
-    # 精确匹配 CharinfoV2 或 Charinfo 模板（模板名后必须紧跟换行或 |）
-    if re.search(r"\{\{(?:CharinfoV2|Charinfo)(?:\s*\n|\s*\|)", wikitext):
+    """检测 PRTS 页面类型（支持模板名前后空白、同行紧跟 | 或闭合括号）"""
+    if re.search(r"\{\{\s*(?:CharinfoV2|Charinfo)(?=[\s|}])", wikitext):
         return "operator"
-    if re.search(r"\{\{敌人信息/", wikitext):
+    if re.search(r"\{\{\s*敌人信息(?=[\s|}/])", wikitext):
         return "enemy"
-    # fallback: 检查是否有干员档案区域
-    if re.search(r"==\s*干员档案\s*==", wikitext):
+    if re.search(r"={2,}\s*干员档案\s*={2,}", wikitext):
         return "operator"
     return "unknown"
 
 
-def _fetch_voice_subpage(name: str) -> list[dict[str, str]]:
-    """
-    尝试从「角色名/语音记录」子页面获取语音数据
-    """
+def _fetch_voice_subpage(name: str, lang: str = "zh") -> list[dict[str, str]]:
+    """尝试从「角色名/语音记录」子页面获取语音数据（离线模式直接短路）"""
+    if _prts_is_offline():
+        return []
     voice_title = f"{name}/语音记录"
     voice_wikitext = _get_page_wikitext(voice_title)
-    if voice_wikitext is None:
+    if not voice_wikitext:
         return []
-    return _extract_voice_lines(voice_wikitext)
+    return _extract_voice_lines(voice_wikitext, lang=lang)
 
 
 # ──────────────────────────────────────────────
@@ -829,42 +859,50 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
         report["missing_fields"] = list(expected_fields)
         return data
 
-    # 检测是否包含标准信息框
-    has_infobox = bool(re.search(r"\{\{[^{}]*干员[^{}]*\}\}", wikitext))
+    # 检测是否包含标准信息框（CharinfoV2 / Charinfo 是 PRTS 标准干员信息框，模板名本身不含“干员”二字）
+    has_infobox = bool(
+        re.search(r"\{\{\s*(?:CharinfoV2|Charinfo|敌人信息(?:/[A-Za-z0-9_-]+)?|干员)(?=[\s|}])", wikitext)
+    )
     if not has_infobox:
-        report["warnings"].append("未检测到标准干员信息框（{{干员|...}}），页面格式可能非标准")
+        report["warnings"].append("未检测到标准信息框（CharinfoV2 / Charinfo / 敌人信息），页面格式可能非标准")
 
-    # 提取种族
+    # 提取种族（先求值再二选一记录，避免同时进入 parsed_fields 与 missing_fields）
     race_match = re.search(r"\|\s*种族\s*=\s*([^\n|]+)", wikitext)
-    if race_match:
-        data["race"] = race_match.group(1).strip()
+    race_val = clean_wikitext(race_match.group(1)).strip() if race_match else ""
+    if race_val:
+        data["race"] = race_val
         report["parsed_fields"].append("race")
     else:
-        report["missing_fields"].append("race")
-        # 尝试替代模式
         alt_race = re.search(r"\|\s*race\s*=\s*([^\n|]+)", wikitext)
-        if alt_race:
-            data["race"] = alt_race.group(1).strip()
+        alt_val = clean_wikitext(alt_race.group(1)).strip() if alt_race else ""
+        if alt_val:
+            data["race"] = alt_val
             report["parsed_fields"].append("race")
             report["warnings"].append("种族字段通过替代模式 (race=) 提取")
+        else:
+            report["missing_fields"].append("race")
 
-    # 提取阵营/阵营
-    faction_match = re.search(r"\|\s*阵营\s*=\s*([^\n|]+)", wikitext)
-    if faction_match:
-        data["faction"] = faction_match.group(1).strip()
+    # 提取阵营
+    faction_match = re.search(r"\|\s*(?:阵营|所属势力)\s*=\s*([^\n|]+)", wikitext)
+    faction_val = clean_wikitext(faction_match.group(1)).strip() if faction_match else ""
+    if faction_val:
+        data["faction"] = faction_val
         report["parsed_fields"].append("faction")
     else:
-        report["missing_fields"].append("faction")
         alt_faction = re.search(r"\|\s*(?:group|faction)\s*=\s*([^\n|]+)", wikitext)
-        if alt_faction:
-            data["faction"] = alt_faction.group(1).strip()
+        alt_fval = clean_wikitext(alt_faction.group(1)).strip() if alt_faction else ""
+        if alt_fval:
+            data["faction"] = alt_fval
             report["parsed_fields"].append("faction")
             report["warnings"].append("阵营字段通过替代模式提取")
+        else:
+            report["missing_fields"].append("faction")
 
     # 提取职业
     profession_match = re.search(r"\|\s*职业\s*=\s*([^\n|]+)", wikitext)
-    if profession_match:
-        data["profession"] = profession_match.group(1).strip()
+    profession_val = clean_wikitext(profession_match.group(1)).strip() if profession_match else ""
+    if profession_val:
+        data["profession"] = profession_val
         report["parsed_fields"].append("profession")
     else:
         report["missing_fields"].append("profession")
@@ -901,47 +939,155 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
 # ──────────────────────────────────────────────
 
 
-def parse_local_file(filepath: str) -> dict[str, Any]:
-    """
-    解析本地 Markdown 文件中的角色信息
+def _extract_voice_from_markdown(md_text: str) -> list[dict[str, str]]:
+    """从 Markdown 语音小节提取台词：支持表格 ``| 标题 | 台词 |`` 与列表 ``- 标题：台词``"""
+    lines_out: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
 
-    支持的格式：
-    - 标准 Markdown 标题结构
-    - YAML frontmatter
-    - 自由格式文本（尝试提取关键信息）
+    def _add(label: str, text: str) -> None:
+        clean_label = re.sub(r"\*\*|`", "", label).strip()
+        clean_text = re.sub(r"\*\*", "", text).strip()
+        clean_text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", clean_text)
+        key = (clean_label, clean_text)
+        if clean_text and key not in seen:
+            seen.add(key)
+            lines_out.append({"label": clean_label, "text": clean_text})
+
+    for raw_line in md_text.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        if s.startswith("|"):
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", s.strip("|"))]
+            if not cells or not any(cells):
+                continue
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
+                continue
+            if len(cells) >= 2:
+                if cells[0] in ("标题", "语音标题", "语音", "类型", "名称", "label"):
+                    continue
+                _add(cells[0], cells[1])
+            continue
+        m_item = re.match(r"^(?:[-*+]\s+)?\*{0,2}([^：:\n]{1,40})\*{0,2}\s*[：:]\s*(.+)$", s)
+        if m_item:
+            _add(m_item.group(1), m_item.group(2))
+    return lines_out
+
+
+def parse_local_file(filepath: str) -> dict[str, Any]:
+    """解析本地 Markdown 文件中的角色信息
+
+    支持 YAML frontmatter、Markdown 标题分段（忽略代码围栏内的 ``#`` 行、合并同名节），
+    并把普通小节汇入 ``archives``、语音/台词小节解析为 ``voice_lines``，
+    使 ``context_annotator`` 能直接消费本地文件产出的数据（同时保留 ``section_<标题>`` 兼容键）。
     """
     path = Path(filepath)
     if not path.exists():
         raise FileNotFoundError(f"文件不存在: {filepath}")
+    if path.is_dir():
+        raise IsADirectoryError(f"指定路径是目录而非文件: {filepath}")
 
-    content = read_text_utf8(path)
-    data = {"source": "local", "filename": path.name}
+    content = read_text_utf8(path).replace("\r\n", "\n").replace("\r", "\n")
+    data: dict[str, Any] = {"source": "local", "filename": path.name}
+    body_text = content
 
-    # 尝试提取 YAML frontmatter
-    fm_match = re.match(r"^---\s*\n(.*?)\n---\s*\n", content, re.DOTALL)
+    fm_match = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", content, re.DOTALL)
     if fm_match:
-        fm_text = fm_match.group(1)
-        for line in fm_text.split("\n"):
-            if ":" in line:
-                key, _, value = line.partition(":")
-                data[key.strip()] = value.strip().strip('"').strip("'")
+        body_text = content[fm_match.end() :]
+        for line in fm_match.group(1).splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or ":" not in s:
+                continue
+            key, _, value = s.partition(":")
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            if key:
+                data[key] = value
 
-    # 提取各标题下的内容
-    sections = re.split(r"^#+\s+", content, flags=re.MULTILINE)
-    for section in sections[1:]:  # 跳过第一段（标题前的内容）
-        lines = section.split("\n", 1)
-        if lines:
-            title = lines[0].strip()
-            body = lines[1].strip() if len(lines) > 1 else ""
-            data[f"section_{title}"] = body
+    # 按行扫描 Markdown 标题并跟踪 ``` / ~~~ 围栏，避免代码块里的 # 注释被当成标题
+    sections: list[tuple[str, str]] = []
+    preamble_lines: list[str] = []
+    cur_title: str | None = None
+    cur_lines: list[str] = []
+    fence_char = ""
+    fence_len = 0
 
-    # 补齐下游（context_annotator / shared_utils.validate_context）要求的字段
-    name_zh = data.get("name_zh") or data.get("name") or data.get("角色名") or path.stem
-    data["name_zh"] = str(name_zh).strip()
-    if not data.get("slug"):
-        data["slug"] = to_slug(data["name_zh"])
-    data.setdefault("source_url", "")
+    for raw_line in body_text.split("\n"):
+        stripped = raw_line.lstrip()
+        fence_m = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+        if fence_m:
+            run = fence_m.group(1)
+            tail = fence_m.group(2).strip()
+            ch = run[0]
+            if not fence_char:
+                fence_char, fence_len = ch, len(run)
+            elif ch == fence_char and len(run) >= fence_len and tail.strip(ch) == "":
+                fence_char, fence_len = "", 0
+            if cur_title is not None:
+                cur_lines.append(raw_line)
+            else:
+                preamble_lines.append(raw_line)
+            continue
 
+        head_m = None if fence_char else re.match(r"^#{1,6}[ \t]+(.+?)\s*#*\s*$", raw_line)
+        if head_m:
+            if cur_title is not None:
+                sections.append((cur_title, "\n".join(cur_lines).strip()))
+            cur_title = head_m.group(1).strip()
+            cur_lines = []
+        elif cur_title is not None:
+            cur_lines.append(raw_line)
+        else:
+            preamble_lines.append(raw_line)
+
+    if cur_title is not None:
+        sections.append((cur_title, "\n".join(cur_lines).strip()))
+
+    preamble_text = "\n".join(preamble_lines).strip()
+    if preamble_text and not sections:
+        sections.append(("正文", preamble_text))
+
+    archives: list[dict[str, Any]] = []
+    voice_lines: list[dict[str, str]] = []
+    section_bucket: dict[str, list[str]] = {}
+
+    for title, sec_body in sections:
+        sec_key = f"section_{title}"
+        if sec_body:
+            section_bucket.setdefault(sec_key, []).append(sec_body)
+        if not sec_body:
+            continue
+        if "语音" in title or "台词" in title:
+            voice_lines.extend(_extract_voice_from_markdown(sec_body))
+        else:
+            cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", sec_body)
+            cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned).strip()
+            if cleaned:
+                archives.append({"index": len(archives) + 1, "title": title, "text": cleaned})
+
+    for sec_key, bodies in section_bucket.items():
+        data[sec_key] = "\n\n".join(bodies)
+
+    data["archives"] = archives
+    data["voice_lines"] = voice_lines
+
+    name_zh = str(data.get("name_zh") or data.get("name") or data.get("角色名") or path.stem).strip()
+    data["name_zh"] = name_zh
+    raw_slug = data.get("slug")
+    if raw_slug is not None and str(raw_slug).strip():
+        try:
+            data["slug"] = validate_slug(str(raw_slug))
+        except ValueError:
+            logger.warning("本地文件 frontmatter 中的 slug %r 不合法，回退为自动生成", raw_slug)
+            data["slug"] = to_slug(name_zh)
+    else:
+        data["slug"] = to_slug(name_zh)
+    data["source"] = "local"
+    data["source_url"] = str(data.get("source_url") or "")
+
+    logger.info("已从本地文件解析 %d 条档案、%d 条语音台词: %s", len(archives), len(voice_lines), filepath)
     return data
 
 
@@ -958,61 +1104,121 @@ if _PINYIN_MAP_PATH.exists():
         PINYIN_MAP = _pinyin_map_data
 
 
-def to_slug(name: str) -> str:
-    """
-    将角色名转为 URL-safe slug
+_SLUG_WORDS_CACHE: list[tuple[str, list[str]]] | None = None
 
-    规则：
-    - 中文：查拼音映射表，未知字符用 pypinyin（如已安装）或保留原文
-    - 英文：小写 + 用 - 连接
-    - 混合：各部分分别转换后用 - 连接
-    """
-    # 先查映射表
-    if name in PINYIN_MAP:
-        return PINYIN_MAP[name]
 
-    # 尝试使用 pypinyin（如已安装）
-    try:
-        from pypinyin import lazy_pinyin
+def _slug_words() -> list[tuple[str, list[str]]]:
+    """构建排序后的词组 → 音节列表（长词组优先，同长按字典序，完全确定性）"""
+    global _SLUG_WORDS_CACHE
+    if _SLUG_WORDS_CACHE is None:
+        merged: dict[str, str] = dict(PINYIN_MAP)
+        merged.update(EXTRA_WORD_PINYIN)
+        items: list[tuple[str, list[str]]] = []
+        for word, py in merged.items():
+            if not isinstance(word, str) or not word.strip():
+                continue
+            syllables = [s for s in re.split(r"[-\s]+", str(py).lower()) if re.fullmatch(r"[a-z0-9]+", s)]
+            if syllables:
+                items.append((word.strip(), syllables))
+        items.sort(key=lambda kv: (-len(kv[0]), kv[0]))
+        _SLUG_WORDS_CACHE = items
+    return _SLUG_WORDS_CACHE
 
-        parts = lazy_pinyin(name)
-        slug = "-".join(p.lower() for p in parts if p)
-        return re.sub(r"[^a-z0-9-]", "", slug)
-    except ImportError:
-        pass
 
-    # 纯英文
-    if re.match(r"^[a-zA-Z\s]+$", name):
-        return re.sub(r"\s+", "-", name.lower())
+def _slug_from_builtin_pinyin(text: str) -> str:
+    """用内置词组表 + 汉字拼音表 + NFKD 规范化生成可读 slug（不依赖任何可选第三方包）"""
+    import unicodedata
 
-    # 无法转换，提示用户手动指定
-    slug = re.sub(r"\s+", "-", name.lower())
-    if not re.match(r"^[a-z0-9-]+$", slug):
-        # 使用拼音映射表中逐字符查找，剩余字符用简短标记替代
-        safe_slug = ""
-        for ch in name:
-            if re.match(r"[a-zA-Z0-9\s-]", ch):
-                safe_slug += ch.lower()
-            elif ch in PINYIN_MAP:
-                safe_slug += PINYIN_MAP[ch]
+    words = _slug_words()
+    tokens: list[str] = []
+    ascii_buf: list[str] = []
+
+    def flush_ascii() -> None:
+        if ascii_buf:
+            buf = "".join(ascii_buf).strip("-")
+            if buf:
+                tokens.append(buf)
+            ascii_buf.clear()
+
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        matched_word: str | None = None
+        for word, syllables in words:
+            if len(word) > n - i:
+                continue
+            if text.startswith(word, i):
+                flush_ascii()
+                tokens.extend(syllables)
+                matched_word = word
+                break
+        if matched_word is not None:
+            i += len(matched_word)
+            continue
+
+        if ch.isascii() and ch.isalnum():
+            ascii_buf.append(ch.lower())
+            i += 1
+            continue
+
+        py = CHAR_PINYIN.get(ch)
+        if py:
+            flush_ascii()
+            tokens.append(py)
+            i += 1
+            continue
+
+        # 非 ASCII 拉丁字母（如 š、é）通过 NFKD 去组合音符归入 ASCII 字母段
+        if ch.isalpha():
+            nfkd = unicodedata.normalize("NFKD", ch)
+            ascii_part = "".join(c for c in nfkd if c.isascii() and c.isalnum())
+            if ascii_part:
+                ascii_buf.append(ascii_part.lower())
             else:
-                # 不再使用冗长的 Unicode 编码，改用简短标记
-                safe_slug += "?"
-        safe_slug = re.sub(r"\?+", "", safe_slug)  # 移除未知字符标记
-        safe_slug = re.sub(r"\s+", "-", safe_slug).strip("-")
-        if not safe_slug:
-            # 兜底 slug 必须跨进程稳定：不能用内置 hash()（受 PYTHONHASHSEED 影响），
-            # 否则同一次蒸馏在不同进程会落到不同目录，--resume / 版本链全部失效。
-            safe_slug = f"op-{hashlib.sha1(name.encode('utf-8')).hexdigest()[:8]}"
-        logger.error(
-            "角色名 '%s' 无法自动转为 URL-safe slug，"
-            "已使用 fallback '%s'，"
-            "建议显式指定 --slug（或 pip install pypinyin）",
-            name,
-            safe_slug,
-        )
-        return safe_slug
-    return slug
+                # 西里尔/日文/韩文等文字字符：用码位 token 保留区分度，避免不同文字压成同一 slug
+                flush_ascii()
+                tokens.append(f"u{ord(ch):x}")
+        else:
+            # 标点、括号、空白、符号统一视为分隔符，不产出丑陋的 uxxxx 片段
+            flush_ascii()
+        i += 1
+
+    flush_ascii()
+    candidate = re.sub(r"-{2,}", "-", "-".join(t for t in tokens if t)).strip("-")
+    return candidate if candidate and SLUG_RE.fullmatch(candidate) else ""
+
+
+def to_slug(name: str) -> str:
+    """将角色名转为符合 SLUG_RE 的非空 ASCII slug（跨环境逐字节一致、无双连字符）
+
+    规则（按优先级）：
+    1. 完整名称精确命中内置拼音映射表；
+    2. 词组最长匹配 + 内置汉字拼音表（含 GB2312 全量 6763 字）确定性转写，
+       拉丁扩展字母走 NFKD 去音符，标点括号作分隔符，生僻非拉丁文字用码位 token 保留区分度；
+    3. 纯符号等无法提取可读片段的输入，统一回退 ``op-<sha1前8位>`` 稳定散列。
+
+    运行时不再调用可选依赖 ``pypinyin``：彻底消除同一角色名在装/未装 pypinyin 的机器上
+    生成不同 slug（拼音 vs op-hash）从而分裂 ``operators/<slug>/`` 目录的问题。
+    """
+    name = str(name or "").strip()
+
+    # 1. 完整名称先查映射表
+    mapped = PINYIN_MAP.get(name)
+    if mapped:
+        candidate = re.sub(r"[^a-z0-9]+", "-", str(mapped).lower()).strip("-")
+        if candidate and SLUG_RE.fullmatch(candidate):
+            return candidate
+
+    # 2. 内置确定性拼音转写（有/无 pypinyin 结果完全一致）
+    candidate = _slug_from_builtin_pinyin(name)
+    if candidate and SLUG_RE.fullmatch(candidate):
+        return candidate
+
+    # 3. 兜底 slug 必须跨进程稳定且非空（不能用受 PYTHONHASHSEED 影响的内置 hash）
+    safe_slug = f"op-{hashlib.sha1(name.encode('utf-8')).hexdigest()[:8]}"
+    logger.info("角色名 %r 未提取到可读拼音/字母片段，使用稳定 hash slug: %s", name, safe_slug)
+    return safe_slug
 
 
 # ──────────────────────────────────────────────
@@ -1073,9 +1279,9 @@ def main() -> None:
 
     # 仅生成 slug
     if args.slug_only:
-        if not args.name:
-            parser.error("--slug-only 需要 --name 参数")
-        result: dict[str, Any] = {"name": args.name, "slug": to_slug(args.name)}
+        if not args.name or not args.name.strip():
+            parser.error("--slug-only 需要非空 --name 参数")
+        result: dict[str, Any] = {"name": args.name.strip(), "slug": to_slug(args.name)}
         _output(result, args.output)
         return
 
@@ -1083,36 +1289,33 @@ def main() -> None:
     if args.source == "local":
         if not args.file:
             parser.error("--source local 需要 --file 参数")
-        # 输入文件是前置条件：缺失/不可读应给出可读错误并以退出码 2 结束，
-        # 而不是让 parse_local_file 抛裸的 FileNotFoundError traceback
+        # 输入文件是前置条件：缺失/目录/不可读应给出可读错误并以退出码 2 结束，而不是裸 traceback
         cli.require_input_file(args.file, "本地文件")
-        result = parse_local_file(args.file)
+        try:
+            result = parse_local_file(args.file)
+        except (OSError, ValueError) as e:
+            cli.fail_usage(f"本地文件解析失败: {e}")
+            return
     elif args.source == "prts":
-        if not args.name:
-            parser.error("--source prts 需要 --name 参数")
+        if not args.name or not args.name.strip():
+            parser.error("--source prts 需要非空 --name 参数")
+        args.name = args.name.strip()
 
         if args.metadata_only:
-            # 仅生成元数据模式（兼容旧行为）
             result = {
                 **parse_prts_operator_name(args.name),
+                "name_zh": args.name,
                 "lang": args.lang,
                 "note": "元数据模式，未获取页面内容。去掉 --metadata-only 可自动获取并解析。",
             }
         else:
-            # 完整解析模式
-            try:
-                result = cast(dict[str, Any], fetch_and_parse_prts(args.name, args.lang))
-            except (urllib.error.URLError, OSError) as e:
-                # 网络不可用（DNS/连接/超时/HTTP 错误）时降级为元数据模式
-                # 注：3.x 此处捕获的是 RuntimeError，但取数链路从不会抛该异常（死分支），
-                # 导致断网时直接崩溃而非降级；v3.6.0 改为捕获真实的网络异常类型。
-                result = {
-                    **parse_prts_operator_name(args.name),
-                    "lang": args.lang,
-                    "error": f"无法获取 PRTS 数据: {e}",
-                    "fallback": "元数据模式（网络不可用）",
-                    "suggestion": "请检查网络连接，或使用 --source local 手动解析本地文件。",
-                }
+            result = cast(dict[str, Any], fetch_and_parse_prts(args.name, args.lang))
+            if result.get("error"):
+                # 拉取失败绝不写入 --output（避免下游把 error JSON 当干员数据消费），
+                # 错误详情打印到 stdout，退出码 1（运行期失败，区别于用法错误 2）。
+                result["success"] = False
+                cli.safe_print(json.dumps(result, ensure_ascii=False, indent=2))
+                sys.exit(1)
     else:
         parser.error(f"不支持的来源: {args.source}")
 
@@ -1125,7 +1328,7 @@ def _output(data: dict[str, Any], filepath: str | None = None) -> None:
     if filepath:
         atomic_write_text(filepath, text)
     else:
-        print(text)
+        cli.safe_print(text)
 
 
 if __name__ == "__main__":
