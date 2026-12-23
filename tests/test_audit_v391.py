@@ -94,7 +94,7 @@ class TestSharedUtilsHardening:
         assert b"\\ud800" in raw_bytes  # 以字面转义形式安全落盘，合法 UTF-8 可解码
         raw_bytes.decode("utf-8")
         # 确认无临时文件残留
-        assert [p.name for p in tmp_path.iterdir()] == ["s.json", "s.txt"]
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["s.json", "s.txt"]
 
     def test_regex_safety_non_string_and_empty(self) -> None:
         assert shared_utils.analyze_regex_safety(None) != []  # type: ignore[arg-type]
