@@ -31,11 +31,12 @@ v3.6.0 之前的三个 P0 缺陷全部源于**契约漂移**——同一个文�
 | `temporal_slices.json` | `temporal_slicer` | `data_injector` | analyze | 时序切片与语言演变；`rules_skipped` 说明「为什么没有规则」，`slices[].phase_eligibility` 记录低置信占比 |
 | `validation.json` | `canon_checker` | AI Agent | validate | 多来源设定交叉验证 |
 | `persona_validation.json` | `persona_validator` | AI Agent | validate | 人格一致性评分 |
-| `meta.json` | `skill_writer` / `version_manager` | 全部写入步骤 | write | 元数据；**字段级 merge**（v3.6.0 起），`ARKNIGHTS_META_RESET=1` 恢复覆盖语义 |
-| `SKILL.md` | `skill_writer` | Agent 客户端 | write | 可调用入口 |
-| `knowledge.md` | **AI Agent**（非脚本） | `context_annotator`、`skill_writer` | 人工步骤 | 依据 `tools/_prompts/knowledge_builder.md` 生成 |
-| `persona.md` | **AI Agent**（非脚本） | `persona_validator`、`skill_writer` | 人工步骤 | 五层优先级人格 |
+| `meta.json` | `skill_writer` / `version_manager` / `pipeline` | 全部写入步骤 | write | 元数据；**字段级 merge**（v3.6.0 起），`ARKNIGHTS_META_RESET=1` 恢复覆盖语义；含交付状态 `delivery_status`（见第 7 节） |
+| `SKILL.md` | `skill_writer` | Agent 客户端 | write + `run_full` 收尾刷新 | **可挂载的角色 Skill 入口**：标准 frontmatter（仅 `name`/`description`）、入戏指令、加载顺序、冲突优先级、Layer 0/5 底线速览与对话红线（见第 7 节） |
+| `knowledge.md` | **AI Agent**（非脚本） | `context_annotator`、`skill_writer` | 人工步骤 | 依据 `tools/_prompts/knowledge_builder.md` 并优先参考 `agent_brief.md` 生成 |
+| `persona.md` | **AI Agent**（非脚本） | `persona_validator`、`skill_writer`、`agent_brief` | AI 成文步骤 | Layer 0 核心 + Layer 1–5 + `Correction` 纠错层 |
 | `versions/` | `version_manager` | 回滚命令 | write | 历史版本归档 |
+| `agent_brief.md` | `agent_brief`（由 `pipeline` 收尾自动生成） | AI Agent | 派生产物（不入 `STEP_ARTIFACTS`） | **证据简报**（v3.9.0 新增）：写作硬契约、基础资料卡、上轮校验修订清单、量化约束、按对象/行为/场景分层抽样的原声台词证据库、时间线骨架 |
 
 旧名兼容：`story.json` 是 `story_data.json` 的**只读别名**（`LEGACY_ALIASES`），
 读取端双读并告警，写入端永远写新名。
@@ -98,3 +99,36 @@ CI 与 Release 工作流对两者都有**逐项点名断言**（`.github/scripts
 已有语义边的对不再重复产 `mention`；`dialogue` 保留（直接对话是独立证据）。
 输出全为 0 边时 `relationship_graph.json` 会带 `inferred_edges: 0` 并打告警，
 便于区分「语料不足」与「运行失败」。
+
+## 7. 证据简报、`SKILL.md` 刷新与交付状态（v3.9.0）
+
+### 7.1 `agent_brief.md` 与派生刷新
+
+- `agent_brief.md` 是写给 AI Agent 看的**证据输入简报**，不是机器校验产物，因此刻意**不加入**
+  `artifacts.py` 的 `STEP_ARTIFACTS`（不干扰 `--resume` 判据）。
+- `pipeline.py` 在 `run_full()` 收尾（以及 `step_write` 内）自动调用 `agent_brief.build_agent_brief`
+  和 `skill_writer.refresh_skill_md_from_artifacts`：
+  - 即使正文补齐后 `--resume` 跳过了 `write` 步骤，只要执行的是 `full` 流程，收尾仍会重算简报并把最新
+    `persona.md` 的 Layer 0 / Layer 5 规则同步进 `SKILL.md`；
+  - `SKILL.md` 中的 `<!-- BEGIN SKILL BODY -->` … `<!-- END SKILL BODY -->` 标记**之外**的手写补充段落
+    会被原样保留；不含标记的用户自定义 `SKILL.md` 默认不覆盖（`skill_md: "kept_user_custom"`）。
+
+### 7.2 `meta.json` 的 `delivery_status` 三态
+
+| 值 | 触发条件 | 含义与退出码 |
+|---|---|---|
+| `pending_ai_draft` | 非严格 `full` 运行完成数据与骨架阶段，但 `knowledge.md` / `persona.md` 尚未由 AI 写齐 | 正常人机交接态：非严格模式退出码 **0**（`--strict` 下为 **1**），`overall_status` 为 `awaiting_draft` |
+| `skeleton_only` | 显式传入 `--allow-incomplete` | 用户主动要求仅交付骨架：退出码 **0**，`overall_status` 为 `skeleton_only`；`next_action` 仍指导如何补齐正文升级为正式版 |
+| `ready` | 正文齐备且 `--resume` 重跑校验通过（非严格模式允许普通提示项，`--strict` 下须通过严格门禁） | 正式可交付：退出码 **0**，`overall_status` 为 `ready`，`next_action.action` 为 `done`，并移除 `missing_deliverables` |
+
+### 7.3 `--status` 与 `--json` 状态契约
+
+- `python3 tools/pipeline.py --status [--name 名称 | --slug slug | --output-dir 目录]`：
+  **只读**输出美化 JSON（不写盘、不联网）；目录不存在时退出码 `1`，存在时退出码 `0`；
+  不带 `--status` 又缺 `--name` 属于用法错误（退出码 `2`）。
+- `python3 tools/pipeline.py ... --json`：stdout **最后一行**输出单行 JSON（前面仍有人类可读日志，
+  机器解析时取最后一行 `json.loads` 即可）。字段说明：
+  - `status`：本次运行终态（`full` 下为 `completed` / `awaiting_draft` / `skeleton_only` / `failed`；单步下为 `completed` / `failed`）；
+  - `overall_status`：按磁盘产物计算的客观交付进度（`in_progress` / `awaiting_draft` / `skeleton_only` / `needs_revision` / `ready`）；
+  - `next_action`：下一步动作枚举 `run_pipeline` / `compose_draft` / `revise_and_revalidate` / `done` 及对应命令。
+

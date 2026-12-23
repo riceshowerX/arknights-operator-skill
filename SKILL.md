@@ -1,402 +1,154 @@
 ---
 name: create-operator
-description: "Distill an Arknights operator into an AI Skill. Generate Knowledge + Persona with 5-layer structure, evolution support. | 将明日方舟角色蒸馏成AI Skill，生成知识库+5层人格，支持持续进化。"
+description: "Distill an Arknights operator into an AI character Skill (Knowledge + Layer 0-5 Persona) using the unified Python pipeline and evidence briefs, then write, validate and refine persona.md and knowledge.md, or evolve and correct an existing operator Skill. Use when the user wants to create, generate, distill or build an Arknights operator character Skill, mentions /create-operator or creating a character skill from Arknights lore, or asks to add new lore, correct how an operator speaks, back up or roll back an operator Skill. | 将明日方舟干员/角色蒸馏为可挂载的角色 Skill（知识库 + 分层人格 + 原声证据校验）；当用户说创建/生成/蒸馏明日方舟角色 Skill、想做一个 XX 的干员 Skill、给已有角色追加剧情资料、纠正角色说话方式（「她不会这样」）或回滚角色版本时使用。"
 allowed-tools: Read, Write, Edit, Bash
 metadata:
-  version: "3.8.2"
+  version: "3.9.0"
   argument-hint: "[operator-name-or-slug]"
   user-invocable: "true"
 ---
 
-> **Language / 语言**: 本 Skill 支持中英文。根据用户第一条消息的语言，全程使用同一语言回复。
+> **Language / 语言**: 根据用户第一条消息的语言回复（中文用户用中文，英文用户用英文），全流程保持一致。
 
-# 明日方舟角色.skill 创建器
+# 明日方舟角色 Skill 创建器（v3.9.0 · 单主干工作流）
 
-## 触发条件
+## 核心分工（最重要）
 
-当用户说以下任意内容时启动：
-- `/create-operator`
-- "帮我创建一个明日方舟角色skill"
-- "我想蒸馏一个角色"
-- "新建角色skill"
-- "给我做一个XX的明日方舟角色skill"
+- **Python 流水线（`pipeline.py`）负责确定性工作**：拉取 PRTS 档案与剧情、语境标注、指纹/话语行为/关系/时序量化、设定与人格校验、生成骨架、证据简报 `agent_brief.md` 和入戏版 `SKILL.md`。
+- **你（AI Agent）只做机器做不了的三件事**：与用户确认需求与资料来源、依据证据简报撰写 `knowledge.md` 与 `persona.md`、根据校验报告定向修订正文。
+- **禁止绕开 `pipeline.py` 手敲十几条散装分析命令**：那既浪费上下文又容易传错路径。所有产物放在角色目录内（默认 `operators/<slug>/`），不要把中间 JSON 散落写到 `/tmp`。
 
-当用户对已有角色 Skill 说以下内容时，进入进化模式：
-- "我有新资料" / "追加"
-- "这不对" / "她不会这样" / "她应该是"
-- `/update-operator {slug}`
+## 路径约定
 
-当用户说 `/list-operators` 时列出所有已生成的角色。
-
----
-
-## 工具使用规则
-
-| 任务 | 使用工具 |
-|------|---------|
-| 读取游戏文本/剧情文本 | `Read` 工具（原生支持） |
-| 读取图片/立绘 | `Read` 工具（原生支持图片） |
-| 读取 MD/TXT/JSON 文件 | `Read` 工具 |
-| 解析游戏数据 / PRTS Wiki | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/game_data_parser.py --source prts --name {角色名}` 或 `--source local --file {文件路径}` |
-| 提取剧情对话 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/story_extractor.py --chapter {剧情章节名} --character {角色名} --output /tmp/story.json` |
-| 语境标注（构建 context.json） | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/context_annotator.py --operator-json {game_data_parser输出} --story-json {story_extractor输出} [--knowledge-md {knowledge路径}] --output operators/{slug}/context.json`（`--knowledge-md` 可选；`--interactive` 逐条复核置信度 low/unknown 的行（语音与剧情都包含）） |
-| 分析角色对话指纹 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/dialogue_fingerprint.py --input {对话文件} --format {plain\|prts-json}` 或 `--context-json operators/{slug}/context.json`（语境化模式） |
-| 构建角色关系图谱 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/relationship_graph.py --input {知识库文件} --format {markdown\|plain}` 或 `--context-json operators/{slug}/context.json`（语境化模式） |
-| 话语行为分析 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/speech_act_analyzer.py --context-json operators/{slug}/context.json [--output-profile profile.json]` |
-| 时序切片分析 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/temporal_slicer.py --context-json operators/{slug}/context.json [--output slices.json]` |
-| 验证 Persona 一致性 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/persona_validator.py --persona {persona路径} --dialogues {对话数据路径} --format {plain\|prts-json\|csv}` |
-| 交叉验证角色设定 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/canon_checker.py --sources {来源1} {来源2} ... [--misconceptions {自定义误解库}]` |
-| 写入/更新 Skill 文件 | `Write` / `Edit` 工具 |
-| 注入量化数据到 Prompt | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/data_injector.py --slug {slug} --base-dir {base} [--section fingerprint\|speech_acts\|relationships\|temporal\|context] [--output injected.md]`（留空则输出到 stdout） |
-| 版本管理 | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/version_manager.py` |
-| 列出已有 Skill | `Bash` → `python3 ${OPERATOR_SKILL_DIR}/tools/skill_writer.py --action list` |
-
-**基础目录**：Skill 文件写入 `<项目根>/operators/{slug}/`（可用 `--base-dir` 覆盖；
-`ARKNIGHTS_OPERATORS_DIR` 环境变量优先，其次项目根 `operators/`，最后回退 `./operators`）。
-
-### 输出目录产物（v3.6.0 起）
-
-`operators/{slug}/` 下的产物文件名由 `tools/artifacts.py` 统一提供（禁止硬编码）：
-
-| 文件 | 生产者 | 说明 |
-|---|---|---|
-| `operator_data.json` | `game_data_parser.py` | 角色原始数据（语音/档案） |
-| `story_data.json` | `story_extractor.py` | 剧情对话（旧名 `story.json` 仍可读，会告警） |
-| `context.json` | `context_annotator.py` | 语境标注（场景/对象/时期） |
-| `fingerprint.json` | `dialogue_fingerprint.py` | 8 维语言指纹 |
-| `speech_act_profile.json` | `speech_act_analyzer.py` | 话语行为画像 |
-| `temporal_slices.json` | `temporal_slicer.py` | 时序切片与演变规则 |
-| `relationship_graph.json` | `relationship_graph.py` | 自包含关系图谱报告（内嵌 `annotated_relations` 与 `global_graph`，并回写 `context.json`） |
-| `validation.json` | `canon_checker.py` | 设定交叉验证报告 |
-| `persona_validation.json` | `persona_validator.py` | Persona 一致性报告 |
-| `meta.json` / `SKILL.md` | `skill_writer.py` | 元数据（字段级 merge）与入口文件 |
-
-**退出码**：`0` 成功；`1` 运行期失败；`2` 用法/前置错误（含资产自检失败、`confirm_required`）。
-
-### 工具详情
-
-#### dialogue_fingerprint.py — 对话指纹分析器
-从角色语音/对话文本中自动提取 8 个维度的量化语言特征：
-1. **句式长度分布** — 统计分布分析（百分位数 + 变异系数 + 节奏稳定性判断）
-2. **停顿标记** — 省略号、破折号的使用频率与模式
-3. **自称模式** — "我"/"吾"/省略自称的频率
-4. **情感词汇** — 12 类情感（含嘲讽/绝望/好奇/戏谑）的加权词汇密度（权重 0.5-1.5）
-5. **修辞模式** — 反问、排比、明喻、暗喻、设问的使用频率（支持暗喻检测如"你是光"）
-6. **称呼模式** — 对不同人的差异化称呼
-7. **自然意象偏好** — 花朵/星空/大地等意象的出现频率
-8. **口头禅/标志性短语** — n-gram 频率分析，自动发现角色特有的高频短语
-
-支持**语境化模式**（`--context-json`）：按场景/对象/时期分片分析，输出各分片指纹及与全局的差异（shifts），直接写入 Persona Layer 2-4。
-
-#### relationship_graph.py — 关系图谱构建器
-从角色资料/剧情文本中自动提取角色关系网络：
-- 自动识别文本中的角色名（内置明日方舟角色名库，支持 `--operator-db` 加载自定义名库）
-- 检测 12 种关系类型（亲属/战友/对抗/信任/背叛/师徒/情感等）
-- 改进的方向判断（语法模式 + 关键词距离 + 语序综合判断）
-- 计算关系可信度（基于出现频率和多来源交叉）
-- **关系强度量化**（0.0-1.0）：综合共现频率、情感词密度、直接对话次数
-- **关系演变追踪**：检测跨时期关系强度变化（加深/疏远），输出演变轨迹
-- 支持**语境化模式**（`--context-json`）：按时期分片提取关系，计算跨时期关系演变轨迹（trajectories），结果回写 context.json 的 annotated_relations
-
-#### speech_act_analyzer.py — 话语行为分析器
-从角色对话中分类话语行为（邀请/请求、回避/转移、提问/反问、承诺/表态、宽慰/安抚等）：
-- 基于规则的话语行为分类（9 种类型：邀请/请求、回避/转移、提问/反问、承诺/表态、宽慰/安抚、克制/隐忍、存在表达、命令/指令、威胁/挑衅）
-- **上下文感知分类**：考虑前后文调整分类置信度（如质问后的省略号更可能是回避）
-- **行为链检测**：识别角色的典型行为序列（如 question→evade→comfort 接纳仪式）
-- 按场景/对象/时期的行为分布统计
-- 自动检测行为模式并生成可执行规则（如"高回避倾向""选择性邀请""克制型情感表达"）
-- 输出 speech_act_profile.json，回写 context.json 的 speech_acts 字段
-
-#### temporal_slicer.py — 时序切片器
-按 timeline 的 period 切片分析角色语言，检测跨期演变：
-- 按 period 分组计算切片级指标（句式长度/省略号/否定句/话语行为/自称等）
-- **统计显著性检验**：小样本警告（<5 条时标记为不可靠）+ 效应量计算
-- **情感弧线检测**：识别跨时期情感趋势（U型/下降/平稳/波动）
-- 相邻时期比较，检测显著偏移
-- 对象维度：同一时期内对不同人的表达差异
-- 生成可写入 Persona Layer 2/4 的时序演变规则
-
-#### context_annotator.py — 语境标注器
-将所有原始数据统一标注为语境化数据模型：
-- 合并 game_data_parser、story_extractor、语音数据
-- **多信号场景分类**：标题关键词 + 内容情感 + 对话对象 + 时间段综合判断
-- **对话对象内容推断**：从对话内容中识别称呼模式（如"博士，你来了"→对象是博士）
-- 自动推断场景类型、对话对象、时期
-- 输出 context.json（统一数据中间层，下游所有工具的消费源）
-
-#### story_extractor.py — 剧情对话提取器
-从 PRTS Wiki 剧情页面提取角色对话：
-- 自动识别目标角色的台词
-- **说话者名称标准化**：处理括号注释（如"特蕾西娅(幼年)"→"特蕾西娅"）和别名映射
-- **舞台指示情感标注**：从括号内描述提取情感（如"目光柔和"→温柔）
-- 推断场景和时期
-- 提取旁白/舞台指示
-- 输出结构化 JSON
-
-#### persona_validator.py — Persona 一致性验证器
-用角色已知对话验证生成的 Persona 是否准确：
-- **Layer 0 验证**：检测对话是否违反核心性格规则（如"从不用感叹号"→检测感叹号）
-- **Layer 2 验证**：检查口头禅出现频率、高频词是否确实高频、自称模式是否一致
-- **Layer 5 验证**：检测对话是否触碰禁忌
-- **风格一致性验证**：对比 Persona 描述与 fingerprint 量化数据（句式/停顿/情感/修辞）
-- 综合评分 A-D 等级，标注具体违反示例
-
-#### canon_checker.py — 设定交叉验证器
-从多个来源交叉验证角色设定，标注矛盾和可信度：
-- 自动提取设定声明（种族、阵营、身份、MBTI）
-- 多来源一致性比对（一致→confirmed / 不一致→conflicted / 单一来源→unverified）
-- **外置误解库**：从 `tools/_data/misconceptions.json` 加载，支持按角色扩展
-- **通用模式检测**：阵营混淆、关系误判、时间线错乱等通用误解模式
-- **角色一致性检查**：基于 persona.md 的 Layer 0 规则和 Layer 5 禁忌验证文本
-- 支持 `--misconceptions` 加载自定义误解库 JSON
-- 来源可信度评级（官方/Wiki > 社区考据 > 同人）
-
-#### data_injector.py — 数据注入器
-将工具链的量化分析结果注入到 Prompt 模板的占位符中：
-- 格式化对话指纹数据（句式/停顿/情感/修辞/口头禅）
-- 格式化关系图谱数据（关系类型 + 强度 + 演变）
-- 格式化时序切片数据（弧线 + 偏移）
-- 输出注入后的 Prompt 模板，确保 LLM 生成时参考真实数据而非空白模板
-
----
-
-## 主流程：创建新角色 Skill
-
-### Step 1：基础信息录入（3 个问题）
-
-参考 `${OPERATOR_SKILL_DIR}/tools/_prompts/intake.md` 的问题序列，只问 3 个问题：
-
-1. **角色名称/代号**（必填）
-2. **基本信息**（一句话：阵营、身份、身份特征、关系网络）
-3. **性格画像**（一句话：MBTI/性格类型、核心特质、领导风格、行为标签）
-
-除名称外均可跳过。收集完后汇总确认再进入下一步。
-
-### Step 2：资料导入
-
-询问用户提供资料来源，展示多种方式供选择：
-
+以下命令中的 `$SKILL_DIR` 指**本 `SKILL.md` 所在的仓库根目录**（包含 `tools/` 与 `pyproject.toml`）。执行前可先：
+```bash
+export SKILL_DIR="<本 SKILL.md 所在目录的绝对路径>"
 ```
-资料怎么提供？
-  [A] 游戏剧情文本
-      导入角色剧情、活动关卡文案、语音档案
-  [B] 角色档案/资料
-      游戏内的角色资料、立绘描述、天赋与技能描述
-  [C] 游戏数据 JSON
-      提供从 PRTS Wiki 或游戏数据中导出的 JSON
-  [D] 同人创作/二创
-      优秀的同人作品（文章、图片说明）
-  [E] 上传其他文件
-      PDF / 图片 / 任意文本
-  [F] 直接粘贴内容
-      把文字复制进来
-可以混用，也可以跳过（仅凭手动信息生成）。
-```
+或者将下文 `$SKILL_DIR` 直接替换为该绝对路径。角色产物目录记为 `$OP_DIR`（默认 `$SKILL_DIR/operators/<slug>`；若传了 `--output-dir`，以它为准）。
 
 ---
 
-#### 方式 C：PRTS Wiki 直接获取 / 游戏数据 JSON
+## 流程 A：从零创建角色 Skill
 
-**方式 C-1：从 PRTS Wiki 直接获取并解析（推荐）**
+### 1. 轻量确认需求
+
+- 只确认**角色名称/代号**（用户已给出就直接用，不要重复问）。
+- 可选问一句「想侧重哪个时期或哪段关系？」；用户给了资料或印象就直接采纳，不一次抛出多张问卷。
+
+### 2. 跑统一流水线，产出量化数据与证据简报
+
+**情况 1：默认从 PRTS Wiki 获取（联网可用时）**
+```bash
+python3 "$SKILL_DIR/tools/pipeline.py" --name "<角色中文名>" --json
+```
+- 建议：有明确剧情章节时用 `--chapter "章节名"`（可多次）或 `--discover 前缀`（如 `--discover DM`）补充剧情对话。只用语音档案也能跑，但人物关系与场景口吻覆盖会窄很多。
+- 若网络不可用、已有本地原始数据或不希望联网：加 `--skip-fetch`（此时运行期间自动进入离线保护，且要求 `$OP_DIR/operator_data.json` 已存在）。
+
+**情况 2：用户提供本地资料文件或粘贴长文本**
+```bash
+mkdir -p "$OP_DIR"
+# 若资料是粘贴文本，先将其保存为 "$OP_DIR/source_material.md"（保留用户原文，不改写事实）
+python3 "$SKILL_DIR/tools/game_data_parser.py" --source local --file "$OP_DIR/source_material.md" --output "$OP_DIR/operator_data.json"
+python3 "$SKILL_DIR/tools/pipeline.py" --name "<角色中文名>" --output-dir "$OP_DIR" --skip-fetch --json
+```
+（本地 Markdown 顶部若有 `---` frontmatter 且写了 `name_zh: 角色名`，解析更完整；即使没写，`pipeline.py` 也会自动用 `--name` 回填角色名。）
+
+**如何读结果**：流水线日志输出在 stderr；加 `--json` 后 **stdout 最后一行是单行 JSON 报告**（最后一行用 JSON 解析即可）：
+- `status`：本次运行宏观状态（`completed` / `awaiting_draft` / `skeleton_only` / `failed` / `dry_run`）。
+- `overall_status`：目录整体交付状态（`in_progress` / `awaiting_draft` / `needs_revision` / `ready`）。
+- `next_action`：下一步动作对象（含 `action`、`brief_path`、`files`、`after_write_command` 或 `command`）。
+- `missing_deliverables`：尚缺或为空的白名单正文文件名列表（`knowledge.md` / `persona.md`）。
+
+> **退出码契约（v3.9.0 起）**：
+> - **非严格模式**：流水线数据步骤全部跑完、正等 AI 写正文的 `awaiting_draft` 是**正常的人机交接态，退出码为 0**，不要向用户报告“运行失败”。
+> - **`--strict`（严格/验收模式）**：缺正文、Persona 总分 <60、无源可验证或存在设定冲突/误区警告时返回退出码 **1**。
+> - 只有用户明确说“先只要个空骨架看看”时才加 `--allow-incomplete`；不要用它掩盖本该完成的正文交付。
+
+### 3. 读取证据简报并撰写正文
+
+1. 用 Read 读取简报 `$OP_DIR/agent_brief.md`（若 `next_action.brief_path` 给了具体路径则以它为准）：
+   - **第 0 节**：写作硬契约（必须使用的二级标题 `## Layer 0`–`## Layer 5` 与 `## Correction 记录`、Layer 2 必须含 `- 自称：` / `- 口头禅：` / `- 高频词：` 三个字段行）；
+   - **第 2 节**：上轮校验未达标项与改进建议（修订时优先看这里）；
+   - **第 3–5 节**：量化数据约束、**原声台词证据库**（按对话对象/话语行为/场景分组的真实台词）与时间线骨架。
+2. 需要完整段落模板时，按需 Read `$SKILL_DIR/tools/_prompts/knowledge_builder.md` 与 `persona_builder.md`（`persona_builder.md` 内含唯一完整闭合的权威结构）。
+3. 用 Write 把正文写入 `$OP_DIR/knowledge.md` 与 `$OP_DIR/persona.md`：
+   - **Layer 2 示例台词**必须模仿简报第 4 节原声的句式、停顿与语气创作，禁止写「她会温柔地说」或「省略号频率 17%」这类解说腔；
+   - **规则要具体可检验**，遇到跨时期差异写清时期条件（如「（巴别塔时期）…」），不要写一刀切的假话；
+   - **严禁串味**：不得把参考样例角色（如特蕾西娅）的经历、关系或口癖写进其它角色；仅当本次角色就是**特蕾西娅**时，才可 Read `$SKILL_DIR/docs/presets/theresa.md` 作为考证预设参考。
+
+### 4. 严格自检与定向修订闭环
 
 ```bash
-python3 ${OPERATOR_SKILL_DIR}/tools/game_data_parser.py \
-  --source prts \
-  --name {角色名} \
-  --output /tmp/operator_data_out.txt
+python3 "$SKILL_DIR/tools/pipeline.py" --name "<角色中文名>" --output-dir "$OP_DIR" --resume --strict --json
 ```
+（也可以直接执行简报第 6 节给出的 `after_write_command`，记得把其中的 `python3 tools/pipeline.py` 路径按 `$SKILL_DIR` 修正。）
 
-然后 `Read /tmp/operator_data_out.txt`
+- **退出码为 0（`status` 为 `completed`）**：两份正文均已通过严格校验。工具链已自动：
+  - 把 `meta.json` 的 `delivery_status` 更新为 `ready`；
+  - 从最新 `persona.md` 提取核心底线与禁忌同步进 `$OP_DIR/SKILL.md`（该 `SKILL.md` 含合规 frontmatter 与入戏指令，可直接挂载 `$OP_DIR` 作为角色 Skill 使用）。
+  向用户展示角色定位摘要、产物目录与挂载方式即可交付。
+- **退出码非 0（`status` 为 `failed`）**：
+  1. Read `$OP_DIR/persona_validation.json` 与 `$OP_DIR/validation.json`（或运行 `python3 "$SKILL_DIR/tools/agent_brief.py" --slug "<slug>" --output-dir "$OP_DIR"` 查看刷新后的简报第 2 节修订清单）；
+  2. **定向修改正文**而不是全文重写：规则被原声违反 → 改成符合原声的条件化表述（不要为刷分把 Layer 0 删空）；口头禅/高频词没检测到 → 检查 Layer 2 三个 `- 字段：` 行；设定冲突 → 修正 `knowledge.md` 的事实错误；
+  3. 再次运行上面的 `--resume --strict --json`（`validate` 在 `--resume` 下**永不跳过**，每次必重新评分），循环至退出码 0。
 
-自动从 PRTS Wiki API 获取角色页面 wikitext，提取基本信息、档案、语音记录等结构化数据。
-支持干员页面和敌人/NPC 页面，自动识别页面类型。
+---
 
-**方式 C-2：解析本地文件**
+## 流程 B：查询进度与断点续跑
 
+只读查询（不联网、不写盘，直接输出格式化 JSON）：
 ```bash
-python3 ${OPERATOR_SKILL_DIR}/tools/game_data_parser.py \
-  --source local \
-  --file {文件路径} \
-  --output /tmp/operator_data_out.txt
+python3 "$SKILL_DIR/tools/pipeline.py" --name "<角色中文名>" --status
+# 或：python3 "$SKILL_DIR/tools/pipeline.py" --slug <slug> --status
+# 或：python3 "$SKILL_DIR/tools/pipeline.py" --output-dir "$OP_DIR" --status
 ```
-
-支持格式：游戏解包数据 JSON、自定义格式的角色资料、已保存的 PRTS 页面 wikitext。
-
-> **提示**：部分角色在 PRTS 上可能使用不同名称（如特蕾西娅的干员版为「魔王」）。若 `--source prts` 提示页面未找到，可尝试使用该角色的其他名称。网络不可用时会自动降级为元数据模式（仅输出 slug + URL）。
+拿到 JSON 后直接按其中的 `next_action` 继续（例如 `in_progress` 时执行 `command` 续跑，`compose_draft` 时读简报写正文）。
 
 ---
 
-如果用户说"没有文件"或"跳过"，仅凭 Step 1 的手动信息生成 Skill。
+## 流程 C：进化模式
 
-### Step 3：分析资料
+### 追加新资料（用户说「我有新剧情/新语音」「追加资料」）
+1. **先备份**：`python3 "$SKILL_DIR/tools/version_manager.py" --action backup --slug "<slug>"`（自定义目录加 `--base-dir "<父目录>"`）。
+2. 将新资料保存到 `$OP_DIR` 下的素材文件，刷新流水线数据（若新资料是本地档案补充，可用 `game_data_parser.py --source local` 生成补充 JSON 或合并语音条目到 `operator_data.json` 后运行 `pipeline.py --name "<角色中文名>" --output-dir "$OP_DIR" --skip-fetch --json`），阅读刷新后的 `agent_brief.md`。
+3. 把新事实/关系合并进 `knowledge.md`，把新语气证据吸收进 `persona.md`（**保留原有 `Correction 记录` 不删**）。
+4. 执行流程 A 第 4 步的 `--resume --strict` 校验，确认分数与设定一致性没有倒退。
 
-将收集到的所有资料和用户填写的基础信息汇总，按以下两条线分析：
-
-**线路 A（Knowledge Skill）**：
-- 参考 `${OPERATOR_SKILL_DIR}/tools/_prompts/knowledge_analyzer.md` 中的提取维度
-- 运行 `relationship_graph.py` 自动提取关系网络（如有剧情文本）
-- 运行 `canon_checker.py` 交叉验证设定一致性（如有多个来源）
-
-**线路 B（Persona）**：
-- 参考 `${OPERATOR_SKILL_DIR}/tools/_prompts/persona_analyzer.md` 中的提取维度
-- 运行 `dialogue_fingerprint.py` 提取语言指纹（如有语音/对话数据）
-- 语言指纹结果直接用于支撑 Layer 2 表达风格的量化描述
-
-**语境化管线（推荐，当有 PRTS 数据时执行）**：
-
-当 game_data_parser 成功获取数据后，自动执行以下管线：
-
-1. **构建 context.json**（数据中间层）：
+### 对话纠正（用户说「不对」「她不会这样」「她应该是」）
+详细交互与格式遵循 `$SKILL_DIR/tools/_prompts/correction_handler.md`，核心规则如下：
+1. 先备份版本（`version_manager.py --action backup`）。
+2. **写入位置**：
+   - 背景事实、人物关系、时间线错误 → 追加到 `knowledge.md` 的 `## Correction 记录`；
+   - 沟通口吻、情绪反应、性格与决策表现 → 追加到 `persona.md` 的 `## Correction 记录`，格式 `- [场景：{场景}] 不应该 {旧行为}，应该 {新行为}`。
+3. **统一优先级契约（与 `SKILL.md` 生成物、`persona_builder.md` 完全一致）**：
+   - `Layer 0`（核心性格）与 `Layer 5`（禁忌底线）**本体条目优先级最高**，不可被下位规则突破；
+   - `Correction 记录` 对 **`Layer 1–4` 细节与知识事实**优先于对应层原文，同小节内**序号越大越新越优先**；
+   - 若纠正涉及 `Layer 0` / `Layer 5` 本体：先与用户确认理解，然后**直接修改 Layer 0 / Layer 5 本体条目**，并在 `Correction 记录` 注明「已同步至 Layer 0/Layer 5 本体」，不留互相矛盾的两条记录。
+4. **确认时机**：
+   - 直接写入：用户附原文引用、明确官方设定出处、或明确事实性错误；
+   - 先确认再写：主观理解冲突、表达模糊需确认，或修改 Layer 0 / Layer 5 本体条目。
+5. 更新 `meta.json` 的 `corrections_count`（+1），然后运行：
    ```bash
-   python3 ${OPERATOR_SKILL_DIR}/tools/context_annotator.py \
-     --operator-json /tmp/operator_data.json \
-     --story-json /tmp/story_*.json \
-     --knowledge-md operators/{slug}/knowledge.md \
-     --output operators/{slug}/context.json
+   python3 "$SKILL_DIR/tools/pipeline.py" --name "<角色中文名>" --output-dir "$OP_DIR" --step validate --strict --json
    ```
-
-2. **话语行为分析**：
-   ```bash
-   python3 ${OPERATOR_SKILL_DIR}/tools/speech_act_analyzer.py \
-     --context-json operators/{slug}/context.json \
-     --output-profile operators/{slug}/speech_act_profile.json
-   ```
-
-3. **语境化指纹分析**：
-   ```bash
-   python3 ${OPERATOR_SKILL_DIR}/tools/dialogue_fingerprint.py \
-     --context-json operators/{slug}/context.json \
-     --output operators/{slug}/fingerprint.json
-   ```
-
-4. **语境化关系图谱**：
-   ```bash
-   python3 ${OPERATOR_SKILL_DIR}/tools/relationship_graph.py \
-     --context-json operators/{slug}/context.json
-   ```
-
-5. **时序切片分析**：
-   ```bash
-   python3 ${OPERATOR_SKILL_DIR}/tools/temporal_slicer.py \
-     --context-json operators/{slug}/context.json \
-     --output operators/{slug}/temporal_slices.json
-   ```
-
-6. **数据注入到 Prompt**：
-   ```bash
-   python3 ${OPERATOR_SKILL_DIR}/tools/data_injector.py \
-     --slug {slug} \
-     --base-dir operators \
-     --output operators/{slug}/data_context.md
-   ```
-   data_injector 会自动读取 `operators/{slug}/` 下的 `fingerprint.json`、
-   `speech_act_profile.json`、`context.json`、`temporal_slices.json`，
-   汇总为可直接嵌入 `persona_builder.md` / `knowledge_builder.md` 的 Markdown 数据上下文。
-
-7. **注入 Persona/Knowledge**：
-   - 按照 `persona_builder.md` 的"数据驱动约束"规则，将分析结果注入 Persona 各层
-   - 按照 `knowledge_builder.md` 的"数据驱动约束"规则，将时间线/关系注入 Knowledge
-
-### Step 4：生成并预览
-
-参考 `${OPERATOR_SKILL_DIR}/tools/_prompts/knowledge_builder.md` 生成 Knowledge Skill 内容。
-参考 `${OPERATOR_SKILL_DIR}/tools/_prompts/persona_builder.md` 生成 Persona 内容（5 层结构）。
-
-**自动验证**（如有对话数据）：
-- 运行 `persona_validator.py` 验证生成的 Persona 与角色实际对话的一致性
-- 如果评分低于 B（75分），根据违反示例调整 Layer 0 规则或补充 Correction
-- 将验证结果展示给用户
-
-向用户展示摘要，询问确认。
-
-### Step 5：写入文件
-
-用户确认后，创建目录并写入：
-- `operators/{slug}/knowledge.md`
-- `operators/{slug}/persona.md`
-- `operators/{slug}/meta.json`
-- `operators/{slug}/SKILL.md`
-- `operators/{slug}/context.json`（语境化数据中间层）
-- `operators/{slug}/speech_act_profile.json`（话语行为画像）
-- `operators/{slug}/fingerprint.json`（对话指纹）
-- `operators/{slug}/temporal_slices.json`（时序切片）
 
 ---
 
-## Correction 优先级规则
+## 管理命令速查（均为真实 Python CLI，不是平台斜杠命令）
 
-当用户纠正与现有规则冲突时：
-
-1. **Correction 修正 Layer 1-5**：直接生效，无需额外确认
-2. **Correction 涉及 Layer 0**：必须经用户显式确认后才修改 Layer 0 本身，而非在 Correction 中覆盖
-3. **优先级**：`Layer 0 > Correction > Layer 1-5`
-4. **Correction 内部**：序号越大越新，越新越优先
-
----
-
-## 进化模式
-
-**追加资料**：用户提供新文件时自动分析增量并合并。
-**对话纠正**：用户表达"不对"时写入 Correction 层。
-
----
-
-## 管理命令
-
-| 命令 | 说明 |
+| 目的 | 命令（在仓库根执行，或把 `tools/` 换成 `$SKILL_DIR/tools/`） |
 |------|------|
-| `/list-operators` | 列出所有角色 Skill |
-| `/operator-rollback {slug} {version}` | 回滚到历史版本 |
-| `/delete-operator {slug}` | 删除 |
+| 列出全部角色 Skill | `python3 tools/skill_writer.py --action list` |
+| 查看某角色历史版本 | `python3 tools/version_manager.py --action list --slug <slug>` |
+| 手动备份当前版本 | `python3 tools/version_manager.py --action backup --slug <slug>` |
+| 回滚到指定版本（先自动备份当前版） | `python3 tools/version_manager.py --action rollback --slug <slug> --version <版本号> --backup` |
+| 删除角色（执行前须用户二次确认） | `python3 tools/skill_writer.py --action delete --slug <slug> --force` |
+| 单独重建证据简报 | `python3 tools/agent_brief.py --slug <slug> --output-dir <角色目录>` |
+| 单独跑设定交叉验证 | `python3 tools/canon_checker.py --sources <dir>/knowledge.md <dir>/persona.md --output <dir>/validation.json` |
 
 ---
 
-## 特蕾西娅角色预设
+## 版权与资料边界
 
-如果你想创建的是**特蕾西娅（Theresa）**本人，以下是经过剧情考证的预设信息：
-
-### 基础信息
-- **种族**：萨卡兹（混血）
-- **阵营**：巴别塔（创始人）/ 卡兹戴尔（前萨卡兹魔王）
-- **身份**：卡兹戴尔正统萨卡兹魔王，巴别塔组织创立者，罗德岛创始人
-- **MBTI**：INFJ
-- **生日**：7月11日
-- **身高**：165cm
-- **年龄**：约200岁
-
-### 核心特质
-- 善良、博爱、亲民的慈悲君主
-- 专注于基础设施建设、教育与医疗进步
-- 致力于为萨卡兹缓解无知和矿石病的苦痛
-- 即使通过读心术知晓自己的死亡，也依然选择相信和宽恕
-
-### 关键关系
-- **特雷西斯（Theresis）**：胞兄，摄政王。理念分歧导致内战，但兄妹之间有深厚的感情
-- **阿米娅（Amiya）**：她如母亲般呵护与教导的卡特斯女孩，临终将王冠传给她
-- **博士（Doctor）**：巴别塔的核心策略家，与她的死亡有复杂关系
-- **凯尔希（Kal'tsit）**：巴别塔核心成员，医疗项目主管
-- **可露希尔（Closure）**：工程主管，巴别塔元老
-- **W（维什戴尔/Wiš'adel）**：她救下的雇佣兵，对她有复杂的忠诚
-
-### 核心事件
-- 泰拉历893年：六英雄之一，抵御三国联军
-- 泰拉历898年：成为萨卡兹魔王正统继承人
-- 泰拉历1031年：启动巴别塔计划，军事委员会成立
-- 泰拉历1086年：内战爆发，率巴别塔离开卡兹戴尔
-- 泰拉历1090年：在雷姆必拓发现罗德岛舰船，找到博士
-- 泰拉历1094年：遇刺身亡，将王冠传给阿米娅，清除博士记忆
-- 第10章：被赦罪师以巫术复活
-- 第14章「慈悲灯塔」：最终选择灵魂消逝，将力量留给阿米娅
-
-### 能力
-- 改变源石形态
-- 操纵空间
-- 通晓他人思维（读心术）
-- 萨卡兹魔王之力（王冠的力量）
-- 以源石创造花朵
-
-### 哲学理念
-- 感染者与外族应当和平共存
-- 萨卡兹应摆脱仇恨循环，以和平方式重建家园
-- 慈悲不是软弱——是在看清世界的残酷后依然选择温柔
-- 即使知晓自己会被背叛，也选择相信他人内心的善良
+- 本工具面向非商业二次创作与角色研究；游戏文本与设定的权利归原作方所有。
+- 写入 `knowledge.md` 的知识与台词引用用于支撑角色对话与事实依据，避免整段照搬大段未公开或受限制原文。

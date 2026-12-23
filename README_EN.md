@@ -13,8 +13,8 @@
   <a href="https://github.com/riceshowerX/arknights-operator-skill/releases"><img src="https://img.shields.io/github/v/release/riceshowerX/arknights-operator-skill?display_name=tag&label=release&color=2563EB" alt="Release"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-2563EB.svg" alt="Python"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-0-0F172A.svg" alt="Zero runtime dependencies"></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/tests-709%20passed-059669.svg" alt="Tests"></a>
-  <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-67.84%25%20(gate%20%E2%89%A566%25)-059669.svg" alt="Coverage"></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/tests-735%20passed-059669.svg" alt="Tests"></a>
+  <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-72.64%25%20(gate%20%E2%89%A566%25)-059669.svg" alt="Coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0F172A.svg" alt="License"></a>
 </p>
 
@@ -43,7 +43,7 @@
 Instead of hand-writing a character card or pasting a whole wiki page into a system prompt, this project separates **quantifiable evidence** from **prose generation**, then checks the result against the operator's real voice lines:
 
 1. **Quantify (Python, stdlib only)** — Fetch voice lines, operator profiles, and story dialogues from PRTS Wiki (or load local files). Annotate speaker, interlocutor, scene, and story phase; compute an 8-dimension linguistic fingerprint, 9-category speech-act profile, relationship graph, and temporal slices.
-2. **Compose (AI Agent)** — An AI Agent turns that evidence into two Markdown files: `knowledge.md` (facts, history, relationships, beliefs) and `persona.md` (layered personality with priorities and a `Correction` layer), guided by prompt templates in `tools/_prompts/`.
+2. **Brief & Compose (Python brief + AI Agent)** — `tools/agent_brief.py` compiles `agent_brief.md`: writing contracts, a character fact card, previous validation feedback, quantitative constraints, **stratified samples of real voice lines** (grouped by interlocutor, speech act, and situation), and a timeline skeleton. An AI Agent then reads that brief (plus templates in `tools/_prompts/`) to write `knowledge.md` and `persona.md` — writing sample dialogue from real lines instead of guessing from percentages.
 3. **Validate (Python, stdlib only)** — Test the written persona back against real dialogue (`persona_validator.py`) and cross-check lore claims across sources (`canon_checker.py`), with `--strict` quality gates for CI and automation.
 
 | Fact | Detail |
@@ -70,26 +70,28 @@ flowchart LR
     subgraph Analyze["3. Analyze (Python)"]
         N1["fingerprint · speech acts<br/>relations · temporal slices"] --> ND["4 profile JSON files"]
     end
-    subgraph Write["4. Compose (AI Agent)"]
-        W1["Prompt templates in<br/>tools/_prompts/"] --> WM["knowledge.md<br/>persona.md"]
+    subgraph Brief["4. Evidence Brief (agent_brief.py)"]
+        BR["Constraints + feedback<br/>+ stratified voice lines"] --> BM["agent_brief.md"]
     end
-    subgraph Validate["5. Validate (Python)"]
+    subgraph Compose["5. Compose (AI Agent)"]
+        W1["Reads agent_brief.md +<br/>tools/_prompts/ contracts"] --> WM["knowledge.md<br/>persona.md"]
+    end
+    subgraph Validate["6. Validate (Python)"]
         V1["persona_validator.py"] --> VP["persona_validation.json"]
         V2["canon_checker.py"] --> VC["validation.json"]
     end
 
-    Fetch --> Annotate --> Analyze
-    Analyze -- "data_injector context" --> Write
-    Write --> Validate --> Finish["6. skill_writer + version_manager<br/>SKILL.md · meta.json · snapshots"]
-    Finish -- "corrections / new lore + --resume" --> Annotate
+    Fetch --> Annotate --> Analyze --> Brief --> Compose --> Validate
+    Validate --> Finish["7. skill_writer + version_manager<br/>in-character SKILL.md · meta.json · snapshots"]
+    Finish -- "missing prose: pending_ai_draft<br/>resume after AI writes drafts" --> Validate
 
     classDef blue fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A;
     classDef dark fill:#0F172A,stroke:#0F172A,color:#F8FAFC;
-    class F1,F2,A1,N1,V1,V2 blue;
-    class W1,WM dark;
+    class F1,F2,A1,N1,BR,V1,V2 blue;
+    class W1,WM,BM dark;
 ```
 
-Every artifact filename and `--resume` completion rule comes from a single module, [`tools/artifacts.py`](tools/artifacts.py) — preventing filename contract drift.
+Every tracked artifact filename and `--resume` completion rule comes from a single module, [`tools/artifacts.py`](tools/artifacts.py) — preventing filename contract drift. `agent_brief.md` is a derived input brief for the AI and intentionally stays out of `STEP_ARTIFACTS` so it never breaks resume rules. The step names remain `fetch → annotate → analyze → validate → write`.
 
 ---
 
@@ -106,7 +108,11 @@ Every artifact filename and `--resume` completion rule comes from a single modul
   - `--strict` exits with code **1** if `overall_score < 60` or there are no testable rules, while still writing the report. Error/empty results never overwrite an existing `--output` file.
 - **Lore cross-checking** (`canon_checker.py`): Source-priority conflict resolution and misconception checks. `load_sources` raises `FileNotFoundError` by default for missing files (pass `skip_missing=True` to opt into skipping). `--strict` writes the full report and then exits **1** on conflicts or warnings.
 - **Deterministic slugs**: `to_slug` uses a bundled GB2312 (6,763 characters) pinyin table plus word-level overrides (`tools/_pinyin_chars.py`) and never imports `pypinyin` at runtime — output is byte-identical whether or not `pypinyin` is installed.
-- **Completeness-aware pipeline**: `full` runs refuse to pretend completion when AI-written prose is missing (`meta.json` gets `delivery_status: "pending_ai_draft"`, non-zero exit). Pass `--allow-incomplete` for skeleton-only generation. `--resume` requires non-empty artifacts, including `knowledge.md` and `persona.md` for the `write` step.
+- **Single orchestration backbone (`SKILL.md` + `pipeline.py`)**: the root `SKILL.md` is now a thin SOP around `pipeline.py` rather than a parallel 14-command manual. Gone are the stale `/tmp/operator_data_out.txt` path mismatches, `relationship_graph.py` missing `--output`, nonexistent slash commands like `/list-operators`, and hard-coded Theresa presets in generic prompts (moved to [`docs/presets/theresa.md`](docs/presets/theresa.md), read only when the target is Theresa).
+- **Stratified voice evidence (`agent_brief.py`)**: samples real lines per interlocutor / speech act / situation, excluding `archive` narration, tiny/huge fragments, and low-confidence `semantic` tags. Sampling is deterministic and idempotent (internal sequence numbers prevent lines without IDs from collapsing into one; each line appears at most twice across buckets).
+- **Mountable, in-character `SKILL.md` (`skill_writer.py`)**: generated skill folders contain a valid `SKILL.md` (`name` / `description` frontmatter only, "You are X" onboarding, load order, scoped priority rules, Layer 0/5 core-rule digest extracted from `persona.md`, and anti-breaking-character guardrails). Content outside `<!-- BEGIN/END SKILL BODY -->` is preserved; marker-free custom `SKILL.md` files are left untouched. Refreshed at the end of `run_full()` even when `--resume` skips `write`.
+- **Fault-tolerant `parse_persona`**: heading-tree parser handles `## Layer N` / `### Layer N` / Chinese heading aliases, stops at sibling appendices, falls back to prose paragraphs for Layer 1, splits frequent words on multiple delimiters, and ignores unreplaced `{placeholders}`. Scoring weights and `overall_score` math are unchanged.
+- **Clear state machine & exit codes**: non-strict `full` runs missing AI prose now exit **0** (`awaiting_draft` handoff state, `meta.json` gets `delivery_status: "pending_ai_draft"`); `--strict` still exits **1** when prose is missing or quality gates fail. Once prose is present and `--resume` passes, `delivery_status` becomes `"ready"`. Explicit `--allow-incomplete` records `"skeleton_only"`. Custom slugs are auto-reused on `--resume` when `--slug` is omitted for the same Chinese character name.
 
 ---
 
@@ -123,7 +129,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 ```
 
-Or install directly from GitHub: `pip install "git+https://github.com/riceshowerX/arknights-operator-skill.git"`.
+Or install directly from GitHub: `pip install "git+https://github.com/riceshowerX/arknights-operator-skill.git"`, or download `arknights_operator_skill-3.9.0-py3-none-any.whl` from the [Releases](https://github.com/riceshowerX/arknights-operator-skill/releases) page.
 Installing exposes the CLI command **`arknights-distill`** (identical to `python3 tools/pipeline.py`).
 
 ### 2. 30-Second Offline Demo (no network, no repo writes)
@@ -139,6 +145,9 @@ python3 tools/persona_validator.py \
 # Format W's quantitative fingerprint and relationships as an injectable prompt context
 python3 tools/data_injector.py --slug w --section fingerprint --section relationships
 
+# Compile W's evidence brief to stdout without writing into the repo
+python3 tools/agent_brief.py --slug w --stdout --no-write | head -n 40
+
 # Dry-run a pipeline plan with offline enforcement enabled
 ARKNIGHTS_OFFLINE=1 python3 tools/pipeline.py --name W --slug w --skip-fetch --dry-run
 ```
@@ -153,26 +162,29 @@ arknights-distill --name 阿米娅 \
 # Or auto-discover event pages by prefix/activity name: --discover "DM" or --discover "生于黑夜"
 ```
 
-- After Step 1 finishes the `write` step, the script-generated files exist, but `knowledge.md` and `persona.md` are still missing. By design the run exits **1** and records `delivery_status: "pending_ai_draft"` in `meta.json` — no fabricated prose.
-- Have your AI Agent write `operators/<slug>/knowledge.md` and `operators/<slug>/persona.md` following `tools/_prompts/knowledge_builder.md` and `tools/_prompts/persona_builder.md` (informed by `data_injector.py` output).
-- Resume validation and packaging:
+- After Step 1 finishes, script-generated files plus `agent_brief.md` and an initial `SKILL.md` exist, while `knowledge.md` and `persona.md` are still missing. **In non-strict mode this is a normal AI handoff (`awaiting_draft`) and exits `0`** (`meta.json` records `delivery_status: "pending_ai_draft"`; `--strict` still exits `1`). Add `--json` to print a machine-readable JSON summary on the last line of stdout.
+- Have your AI Agent read `operators/<slug>/agent_brief.md` and write `knowledge.md` and `persona.md` following `tools/_prompts/knowledge_builder.md` and `tools/_prompts/persona_builder.md` (no manual copy-pasting of context blocks needed).
+- Resume strict validation and packaging (re-runs `validate`; refreshes `SKILL.md` digest from `persona.md`):
 
   ```bash
-  arknights-distill --name 阿米娅 --resume
-  # Append --strict to fail on lore conflicts or low persona consistency scores
+  arknights-distill --name 阿米娅 --resume --strict --json
   ```
 
-For skeleton-only output, pass `--allow-incomplete`.
+  If validation fails, re-run `python3 tools/agent_brief.py --slug <slug>` to rebuild `agent_brief.md`: Section 2 ("本轮优先修订清单") automatically lists weak layers, failing examples, and lore conflicts for targeted revision.
+
+For skeleton-only output, pass `--allow-incomplete` (`delivery_status: "skeleton_only"`, exit `0`).
 
 ### 4. Use as an Agent Skill
 
 Load this repository as a Skill directory in an Agent Skills-compatible client (its root `SKILL.md` is `create-operator`):
 
-- **Create**: `/create-operator` or "帮我创建一个明日方舟角色skill"
-- **Update / correct**: `/update-operator <slug>`, "我有新资料", or "她不会这样"
-- **List**: `/list-operators`
+Use natural language — the root `SKILL.md` SOP handles orchestration without fake slash commands:
 
-You can also integrate the generated `operators/<slug>/` folder (or the Markdown emitted by `data_injector.py`) into your own LLM application.
+- **Create**: "帮我创建一个明日方舟角色skill：阿米娅" / "我想蒸馏一个角色"
+- **Update / correct**: "我有新资料" or "她不会这样" (writes into `persona.md`'s `Correction` layer)
+- **Progress / list**: "查看阿米娅进度" / "列出已生成的角色" (backed by real CLI commands `python3 tools/pipeline.py --output-dir operators/<slug> --status` and `python3 tools/skill_writer.py --action list`)
+
+**Mounting a generated operator as a standalone Skill**: each generated `operators/<slug>/` directory is itself a valid Agent Skill directory (standard frontmatter, in-character `SKILL.md`, scoped priorities, and Layer 0/5 digest). Mount that directory in your client, or integrate `agent_brief.md` / `data_injector.py` sections into your own LLM application.
 
 ---
 
@@ -182,8 +194,8 @@ You can also integrate the generated `operators/<slug>/` folder (or the Markdown
 
 | Flag | Values / Default | Description |
 |---|---|---|
-| `--name` | required | Operator name (e.g. `特蕾西娅`) |
-| `--slug` | derived from name | Validated directory slug |
+| `--name` | required unless `--status` | Operator name (e.g. `特蕾西娅`) |
+| `--slug` | derived from name | Validated directory slug; auto-reused from existing artifacts when omitted on resume for the same character |
 | `--step` | `fetch` / `annotate` / `analyze` / `validate` / `write` / `full` | Run a single stage or the full pipeline (`full` default) |
 | `--output-dir` | `operators/<slug>` | Custom output directory |
 | `--skip-fetch` | flag | Skip fetching and scope `ARKNIGHTS_OFFLINE=1` to the run (restored on exit) |
@@ -192,7 +204,9 @@ You can also integrate the generated `operators/<slug>/` folder (or the Markdown
 | `--dry-run` | flag | Print planned execution only |
 | `--interactive` | flag | Manually review `low`/`unknown` or corpus-scoped phase assignments line by line |
 | `--semantic` | flag | Enable TF-IDF speech-act fallback (excluded from profile statistics) |
-| `--strict` | flag | Fail on lore/persona validation failures or degraded fetch/analysis steps |
+| `--strict` | flag | Fail (exit 1) on lore/persona validation failures, missing AI prose in `full` mode, or degraded fetch/analysis steps |
+| `--status` | flag (read-only) | Print status JSON without writing files (`--name`, `--slug`, or `--output-dir` accepted; exit 1 if directory missing) |
+| `--json` | flag | Append a single-line JSON report as the last line of stdout (`status`, `overall_status`, `next_action`, `exit_code`) |
 | `--allow-incomplete` | flag | Allow skeleton-only completion without `knowledge.md` / `persona.md` |
 | `--discover` | prefix or event name | Auto-discover story pages (natural sort, pagination cap) |
 | `--chapter` | story page title (repeatable) | Explicitly specify story pages to fetch |
@@ -209,11 +223,12 @@ You can also integrate the generated `operators/<slug>/` folder (or the Markdown
 | `speech_act_analyzer.py` | 9-category speech-act profile (`--context-json`, `--output-profile`, `--semantic`) |
 | `relationship_graph.py` | Entity & relation graph (`--context-json` or `--input`, `--operator-db`, `--output`) |
 | `temporal_slicer.py` | Temporal slice metrics and rules (`--context-json`, `--output`) |
+| `agent_brief.py` | Compile the evidence brief (`--slug`, `--base-dir`, `--output-dir`, `--max-per-group`, `--stdout`, `--no-write`) |
 | `data_injector.py` | Format profile JSON into prompt context (`--slug`, `--section`, `--base-dir`, `--output`) |
 | `persona_validator.py` | Persona consistency scoring (`--persona`, `--context-json` or `--dialogues --format`, `--strict`, `--output`) |
 | `canon_checker.py` | Multi-source lore cross-check (`--sources`, `--misconceptions`, `--strict`, `--output`) |
 | `semantic_matcher.py` | Dependency-free TF-IDF search / cluster / deduplication prototype (`--corpus`, `--query`, `--mode`) |
-| `skill_writer.py` | Create/list/delete skill folders (`--action create\|list\|delete`, `--slug`, `--force`, `--base-dir`) |
+| `skill_writer.py` | Create/incrementally refresh/list/delete skill folders (`--action create\|list\|delete`, `--slug`, `--force`, `--base-dir`) |
 | `version_manager.py` | Snapshot backup / rollback / list (`--action`, `--slug`, `--version`, `--backup`) |
 
 ### Environment Variables
@@ -243,8 +258,9 @@ Canonical sources: `tools/artifacts.py` and [`docs/ARTIFACTS.md`](docs/ARTIFACTS
 | `temporal_slices.json` | `temporal_slicer` | analyze | Temporal slices, significance, and evolution rules |
 | `validation.json` | **`canon_checker`** | validate | Lore cross-check report |
 | `persona_validation.json` | **`persona_validator`** | validate | Persona consistency report |
-| `meta.json` | `skill_writer` / `version_manager` | write | Merged metadata (`delivery_status: "pending_ai_draft"` when prose is missing) |
-| `SKILL.md` | `skill_writer` | write | Operator skill entry with safely escaped YAML frontmatter |
+| `meta.json` | `skill_writer` / `version_manager` / `pipeline` | write | Merged metadata (`delivery_status`: `pending_ai_draft` / `skeleton_only` / `ready`) |
+| `SKILL.md` | `skill_writer` (refreshed at `run_full` end) | write + finalize | Mountable in-character skill entry; preserves user notes outside markers |
+| `agent_brief.md` | `agent_brief` (generated by pipeline) | derived (not in `STEP_ARTIFACTS`) | Evidence brief for the AI Agent: contracts, fact card, revision list, constraints, stratified voice lines |
 | `knowledge.md` | **AI Agent** | compose | Factual knowledge base (human/model-authored, not generated by Python) |
 | `persona.md` | **AI Agent** | compose | Layered persona: Layer 0 core + Layer 1–5 + `Correction` layer |
 | `versions/` | `version_manager` | write | Archived snapshots (git-ignored by default) |
@@ -253,25 +269,27 @@ Canonical sources: `tools/artifacts.py` and [`docs/ARTIFACTS.md`](docs/ARTIFACTS
 
 | Exit Code | Meaning |
 |---|---|
-| `0` | Success |
-| `1` | Runtime failure, empty input (nothing overwritten), failed `--strict` check, or missing AI prose in `full` mode |
-| `2` | Usage / precondition error (missing input file, invalid slug/version, asset self-check failure, `confirm_required`) |
+| `0` | Success; **or non-strict `full` entering normal `awaiting_draft` handoff**; or `--allow-incomplete` skeleton delivery; or `--status` on an existing directory |
+| `1` | Runtime failure, empty input (nothing overwritten), `--strict` failure (including missing prose or low score/conflicts), or `--status` on a missing directory |
+| `2` | Usage / precondition error (missing `--name` without `--status`, missing input file, invalid slug/version, `--max-per-group <= 0`, asset self-check failure, `confirm_required`) |
+
+**`overall_status` values**: `in_progress` (quantitative artifacts incomplete), `awaiting_draft` (missing `knowledge.md`/`persona.md`), `skeleton_only` (explicit `--allow-incomplete`), `needs_revision` (prose present but score <60 or lore conflicts), `ready` (prose present and baseline checks pass). `next_action.action` is one of `run_pipeline`, `compose_draft`, `revise_and_revalidate`, `done`.
 
 ---
 
 ## Quality & Testing
 
-Measured on `v3.8.2`:
+Measured on `v3.9.0` (2026-12-23):
 
 | Check | Result |
 |---|---|
-| Test suite (without `pypinyin` installed) | **709 passed, 2 subtests passed** |
-| Test suite (with `pypinyin` installed) | **709 passed, 2 subtests passed** (identical results) |
-| Branch coverage (`pytest --cov=tools --cov-branch`) | **67.84%** (CI gate: `--cov-fail-under=66`) |
-| `ruff check` / `ruff format --check` | 0 errors, 49 files formatted |
-| `mypy tools/` | 0 issues across 23 source files |
+| Test suite (stdlib-only, without `pypinyin`/`PyYAML`/`jsonschema`) | **735 passed, 2 subtests passed** |
+| Test suite (with `pypinyin`/`PyYAML`/`jsonschema` installed) | **735 passed, 2 subtests passed** (identical results) |
+| Branch coverage (`pytest --cov=tools --cov-branch`) | **72.64%** (statements 6195/8142 = 76.09%, branches 2562/3914 = 65.46%; CI gate `--cov-fail-under=66`); `agent_brief.py` alone at **89.46%** |
+| `ruff check` / `ruff format --check` | 0 errors, 51 files formatted |
+| `mypy tools/` | 0 issues across 24 source files |
 | `context.schema.json` (Draft 2020-12) | 0 errors on both bundled `context.json` files |
-| Official `quick_validate.py` | `Skill is valid!` |
+| Official `quick_validate.py` | `Skill is valid!` (root, `operators/w`, `operators/te-lei-xi-ya`) |
 | Packaging (`build`, `twine check`, asset checks, wheel install) | All 7 JSON data files and 7 prompt templates present in wheel/sdist |
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and pull request:

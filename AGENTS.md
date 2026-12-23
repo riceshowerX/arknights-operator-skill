@@ -2,20 +2,22 @@
 
 ## 项目概览
 
-明日方舟角色蒸馏工具，将游戏角色转化为结构化 AI Skill。采用 Knowledge + Persona 双轨分离架构，五层优先级 Persona 结构，支持资料导入、语境化分析、对话纠正和版本管理。
+明日方舟角色蒸馏工具，将游戏角色转化为结构化 AI Skill。采用 Knowledge + Persona 双轨分离架构，「Layer 0 核心 + Layer 1–5 + Correction 纠错层」结构，统一由 `pipeline.py` 单主干编排，支持资料导入、语境化分析、对话纠正和版本管理。
 
-**版本**: 3.8.2（单一来源：pyproject.toml；变更见 `CHANGELOG.md`）
+**版本**: 3.9.0（单一来源：pyproject.toml；变更见 `CHANGELOG.md`）
 **技术栈**: Python 3 (标准库), Markdown, JSON
 **已验证角色**: 特蕾西娅 (operators/te-lei-xi-ya/), W (operators/w/)
-**测试**: `python3 -m pytest tests/ -v` (709 项通过，0 skipped，含多阵营泛化测试与 v3.5.1–v3.8.2 回归测试；类型检查 `mypy tools/` 0 错误)
+**测试**: `python3 -m pytest tests/ -v` (735 项通过，2 subtests，含多阵营泛化测试与 v3.5.1–v3.9.0 回归测试；分支覆盖率实测 72.64%，类型检查 `mypy tools/` 0 错误)
 **质量门禁**: `python3 -m ruff check tools/ tests/`（0 违规）
 **工程配置**: `pyproject.toml` (含 ruff、mypy、pytest 配置)
 
 ## 核心架构
 
 - **Knowledge (knowledge.md)**: 角色"知道什么" — 背景故事、阵营关系、事件时间线
-- **Persona (persona.md)**: 角色"如何存在" — 五层优先级性格结构 (Layer 0-4 + Layer 5 边界) + Correction 层
+- **Persona (persona.md)**: 角色"如何存在" — Layer 0 核心性格 + Layer 1–5 分层（1 身份 / 2 表达风格 / 3 决策判断 / 4 关系行为 / 5 边界禁忌）+ Correction 纠错层
 - **context.json**: 语境化数据中间层，统一标注场景/时期/对象
+- **agent_brief.md**（v3.9.0）：`agent_brief.py` 自动编译的证据简报（硬契约、资料卡、上轮校验修订项、量化约束、分层原声证据库、时间线），AI 写正文优先读它
+- **角色 SKILL.md**（v3.9.0）：`skill_writer.py` 生成的「挂载即入戏」入口（标准 frontmatter、入戏指令、Layer 0/5 速览、优先级与红线，`BEGIN/END SKILL BODY` 标记外手写内容保留）
 - **phase_inferrer.py**: 多层级时期自动推断引擎（消除手动映射依赖）
 
 ### 共享模块（v2.0 新增）
@@ -32,7 +34,7 @@
 ```
 PRTS Wiki ──→ game_data_parser.py ──→ operator_data.json
                                           │
-剧情页面 ──→ story_extractor.py ──→ story.json
+剧情页面 ──→ story_extractor.py ──→ story_data.json
                 │                         │
                 └── phase_inferrer.py ←───┘ (自动推断时期)
                                           │
@@ -47,9 +49,13 @@ speech_act_analyzer  dialogue_fingerprint  relationship_graph  temporal_slicer
         │                 │       │                │
         └─────────────────┴───────┴────────────────┘
                                   │
-                         persona_validator.py (多切片验证)
+                    agent_brief.py（量化 + 分层原声抽样 → agent_brief.md）
                                   │
-                         knowledge.md + persona.md + SKILL.md
+                  AI Agent 按模板撰写 knowledge.md + persona.md
+                                  │
+                         persona_validator.py + canon_checker.py（反测与核查）
+                                  │
+                         skill_writer.py（入戏版 SKILL.md 收尾刷新）+ version_manager.py
 ```
 
 共享依赖关系：
@@ -101,7 +107,8 @@ shared_utils.py  ←── 所有工具
 
 | 工具 | 用途 | 关键参数 |
 |------|------|---------|
-| `pipeline.py` | **一键蒸馏编排器** | `--name {角色名} --step full`（`--strict` 严格模式，`--resume` 断点续传） |
+| `pipeline.py` | **统一蒸馏主主干与状态机** | `--name {角色名} --step full`（`--resume`、`--strict`、`--json`、`--allow-incomplete`）；只读查询 `--status`（可只传 `--output-dir`） |
+| `agent_brief.py` | 证据简报编译器（分层原声抽样 + 修订清单） | `--slug` `--base-dir` `--output-dir` `--max-per-group` `--stdout` `--no-write` |
 | `game_data_parser.py` | PRTS Wiki 数据获取 | `--source prts --name {角色名}` |
 | `story_extractor.py` | 剧情页面提取 | `--chapter {页面名} --character {角色名}` |
 | `phase_inferrer.py` | 多层级时期自动推断 | `--operator {干员名}` / `--chapter {章节名}` |
@@ -114,6 +121,7 @@ shared_utils.py  ←── 所有工具
 | `canon_checker.py` | 设定交叉验证 | `--sources` |
 | `skill_writer.py` | 文件管理 | `--action {list/create/delete} --slug` |
 | `version_manager.py` | 版本管理 | `backup / rollback / list` |
+| `semantic_matcher.py` | 语义匹配原型（v3.5） | `--mode {search/cluster/duplicates}`（探索性，未接入主管线） |
 
 ### 领域资产与产物（v3.6.0）
 
@@ -124,10 +132,11 @@ shared_utils.py  ←── 所有工具
 - **产物文件名**：唯一来源 `tools/artifacts.py`（`ARTIFACT` / `STEP_ARTIFACTS` / `ANALYZE_TOOLS`），
   任何模块不得再写字面量文件名。`--step analyze` 产出 4 个分析 json，`--step validate` 产出
   `validation.json` + `persona_validation.json`。
-- **退出码**：`0` 成功 / `1` 运行期失败 / `2` 用法或前置错误（统一经 `tools/cli.py::finish()`）。
+- **退出码**（v3.9.0 语义）：`0` 成功（含非严格模式下的 `awaiting_draft` 人机交接态）/ `1` 运行期失败、`--strict` 未过门禁或 `--status` 目录不存在 / `2` 用法或前置错误（统一经 `tools/cli.py`）。
+- **去角色硬编码约定（v3.9.0）**：`tools/_prompts/*.md` 与根 `SKILL.md` 中**严禁**硬编码特定角色专属示例/档案（避免蒸馏其他角色时串味）；特蕾西娅考证预设只存于 `docs/presets/theresa.md`，仅在目标确为特蕾西娅时按需读取；误区库唯一来源为 `tools/_data/misconceptions.json`（保持 4 条 M001–M004）。
+- **统一优先级规则**：按作用域判定——Layer 0 与 Layer 5 本体底线最高；Correction 对 Layer 1–4 细节与知识事实优先于对应层原文（同小节越新越优先）；涉及 Layer 0/5 本体的修改经用户确认后直接改本体并在 Correction 记档；`knowledge.md` 提供背景事实辅助。
 - **写盘**：JSON 用 `atomic_write_json`，文本用 `atomic_write_text`；读文本用 `read_text_utf8`
   （UTF-8/BOM/GB18030 三档），读 JSON 用 `load_json_safe` / `assets.load_json_or`。
-| `semantic_matcher.py` | 语义匹配原型（v3.5） | `search / cluster / duplicates`（探索性，未接入主管线） |
 
 ## 关键字段映射
 

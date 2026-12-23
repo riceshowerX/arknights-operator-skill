@@ -286,7 +286,11 @@ class TestDocsAndFrontmatterRound2:
         top_keys = {ln.split(":", 1)[0].strip() for ln in top_lines if ":" in ln}
         assert top_keys <= {"name", "description", "license", "allowed-tools", "metadata"}
         assert "version:" not in [ln.strip()[:8] for ln in top_lines]
-        assert 'version: "3.8.2"' in fm
+        import re as _re
+
+        pyproject_text = (ROOT_DIR / "pyproject.toml").read_text(encoding="utf-8")
+        expected_ver = _re.search(r'^version\s*=\s*"([^"]+)"', pyproject_text, flags=_re.MULTILINE).group(1)
+        assert f'version: "{expected_ver}"' in fm
 
     def test_prompt_uses_canonical_comfort_not_console(self):
         prompt = (TOOLS_DIR / "_prompts" / "persona_builder.md").read_text(encoding="utf-8")

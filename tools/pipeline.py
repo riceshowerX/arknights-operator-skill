@@ -44,6 +44,7 @@
 
 import argparse
 import importlib
+import json
 import os
 import re
 import subprocess
@@ -53,6 +54,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 # 确保 tools 目录在 import 路径中
 _TOOLS_DIR = Path(__file__).parent
@@ -283,8 +285,10 @@ class PipelineConfig:
     semantic: bool = False  # 话语行为语义兜底（默认关闭，精度有限）
     interactive: bool = False  # 标注后逐条人工复核时期（只用行级/语料级低置信行）
     allow_incomplete: bool = False  # 允许 run_full 在缺 knowledge.md/persona.md 时以「仅骨架」状态返回成功
+    slug_explicit: bool = field(default=False, init=False)  # 调用方是否显式传入了 slug
 
     def __post_init__(self) -> None:
+        self.slug_explicit = bool(str(self.slug or "").strip())
         self.name = str(self.name or "").strip()
         if self.mode not in (MODE_SUBPROCESS, MODE_FUNCTION):
             raise ValueError(f"不支持的执行模式: {self.mode}，可选: {MODE_SUBPROCESS}, {MODE_FUNCTION}")
@@ -432,6 +436,8 @@ class PipelineRunner:
     def __init__(self, config: PipelineConfig) -> None:
         self.config = config
         self.missing_deliverables: list[str] = []
+        # 宏观运行状态：init / dry_run / failed / awaiting_draft / skeleton_only / completed
+        self.status: str = "init"
         self._set_mode(config.mode)
 
     def _set_mode(self, mode: str) -> None:
@@ -521,8 +527,13 @@ class PipelineRunner:
     def run_full(self) -> bool:
         """执行完整管线
 
-        Returns:
-            是否全部成功
+        Python API 布尔契约保持精确：`True` 表示成品齐备（或显式 ``allow_incomplete=True``
+        的骨架交付），`False` 表示步骤失败或仍缺 AI 撰写的 `knowledge.md` / `persona.md`。
+        具体宏观原因请读 ``self.status``：
+          - ``completed`` / ``skeleton_only`` / ``dry_run``：正常完成对应交付形态；
+          - ``awaiting_draft``：工具链与骨架已就绪，正等人机协作的下一步（AI 撰写正文）——
+            这是正常交接状态而非程序故障（CLI 非严格模式下因此返回退出码 0，``--strict`` 返回 1）；
+          - ``failed``：工具链步骤或严格校验失败。
         """
         cfg = self.config
 
@@ -532,18 +543,21 @@ class PipelineRunner:
         logger.info("  输出: %s", cfg.output_dir)
         logger.info("  模式: %s", cfg.mode)
         if cfg.strict:
-            logger.info("  严格模式: 已启用（降级情况将视为失败）")
+            logger.info("  严格模式: 已启用（降级与未完成交付将视为失败）")
 
         if cfg.dry_run:
             logger.info("（dry-run 模式，不执行实际操作）")
+            self.status = "dry_run"
             return True
 
         try:
             Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             logger.error("无法创建输出目录 %s: %s", cfg.output_dir, exc)
+            self.status = "failed"
             return False
 
+        self._align_implicit_slug()
         with self._offline_scope():
             step_order = ["fetch", "annotate", "analyze", "validate", "write"]
             for step_name in step_order:
@@ -557,33 +571,81 @@ class PipelineRunner:
                     continue
                 if not self.run_step(step_name):
                     logger.error("流水线在 '%s' 步骤失败", step_name)
+                    self.status = "failed"
                     return False
 
-        if self.missing_deliverables and not cfg.allow_incomplete:
-            missing = "、".join(self.missing_deliverables)
-            logger.error(
-                "流水线未全部完成：缺少 AI 撰写的正文文件（%s）。"
-                "工具链已产出量化数据、验证报告与 Skill 骨架，但不伪造正文。"
-                "请依据 tools/_prompts/knowledge_builder.md 与 tools/_prompts/persona_builder.md "
-                "生成上述文件放入 %s 后重跑 --resume 完成验证（若仅需要骨架，请显式加 --allow-incomplete）",
-                missing,
+        # 无论 write 步骤本轮是执行了还是被 --resume 跳过（AI 补完正文后 write 会被判已完成），
+        # 收尾都统一刷新派生产物：证据简报 agent_brief.md 与 SKILL.md 的核心底线速览。
+        self._refresh_derived_outputs()
+
+        missing = list(self.missing_deliverables)
+        if missing and not cfg.allow_incomplete:
+            self.status = "awaiting_draft"
+            brief_path = Path(cfg.output_dir) / "agent_brief.md"
+            logger.warning(
+                "【交接状态 awaiting_draft】工具链量化产物与 Skill 骨架已就绪，但 %s 尚未撰写或为 0 字节。\n"
+                "  下一步：AI Agent 读取 %s（含写作硬契约、量化约束、原声台词证据库），参考 "
+                "tools/_prompts/knowledge_builder.md 与 persona_builder.md 撰写正文，然后放入 %s 后执行：\n"
+                "  python3 tools/pipeline.py --name '%s' --output-dir '%s' --resume --strict\n"
+                "  （若只想交付骨架预览，请显式加 --allow-incomplete；若要求必须出成品，请加 --strict）",
+                "、".join(missing),
+                brief_path,
+                cfg.output_dir,
+                cfg.name,
                 cfg.output_dir,
             )
-            meta_path = Path(cfg.output_dir) / ARTIFACT.META
-            meta = load_json_safe(meta_path)
-            if isinstance(meta, dict):
-                meta["delivery_status"] = "pending_ai_draft"
-                meta["missing_deliverables"] = list(self.missing_deliverables)
-                try:
-                    from shared_utils import atomic_write_json
-
-                    atomic_write_json(meta_path, meta)
-                except OSError as exc:
-                    logger.warning("写入 meta.json delivery_status 失败: %s", exc)
+            self._update_meta_delivery("pending_ai_draft", missing)
             return False
 
-        logger.info("流水线完成！输出目录: %s", cfg.output_dir)
+        if missing and cfg.allow_incomplete:
+            self.status = "skeleton_only"
+            self._update_meta_delivery("skeleton_only", missing)
+            logger.warning("按 --allow-incomplete 仅以骨架状态结束（仍缺 %s）", "、".join(missing))
+            return True
+
+        self.status = "completed"
+        self._update_meta_delivery("ready", [])
+        logger.info("流水线完成（knowledge.md 与 persona.md 均已就绪）！输出目录: %s", cfg.output_dir)
         return True
+
+    def _refresh_derived_outputs(self) -> None:
+        """本地刷新 ``agent_brief.md`` 与工具模板 ``SKILL.md`` 的核心摘要（容错不阻断主流程）。"""
+        cfg = self.config
+        try:
+            import agent_brief
+            import skill_writer
+
+            brief_res = agent_brief.build_agent_brief(cfg.slug, output_dir=cfg.output_dir)
+            if brief_res.get("ok"):
+                logger.info("已生成/更新证据简报: %s", brief_res.get("path"))
+            refresh_res = skill_writer.refresh_skill_md_from_artifacts(
+                cfg.output_dir,
+                cfg.slug,
+                cfg.name,
+            )
+            logger.debug("SKILL.md 同步结果: %s", refresh_res)
+        except Exception as exc:  # 派生摘要失败不应推翻已完成的工具链计算
+            logger.warning("刷新证据简报或 SKILL.md 摘要时出现异常（已跳过，不影响主产物）: %s", exc)
+
+    def _update_meta_delivery(self, delivery_status: str, missing: list[str]) -> None:
+        """同步 ``meta.json`` 的交付状态字段，避免正文补齐后仍残留 pending 标记。"""
+        meta_path = Path(self.config.output_dir) / ARTIFACT.META
+        meta = load_json_safe(meta_path)
+        if not isinstance(meta, dict):
+            return
+        if meta.get("delivery_status") == delivery_status and list(meta.get("missing_deliverables") or []) == missing:
+            return
+        meta["delivery_status"] = delivery_status
+        if missing:
+            meta["missing_deliverables"] = list(missing)
+        else:
+            meta.pop("missing_deliverables", None)
+        try:
+            from shared_utils import atomic_write_json
+
+            atomic_write_json(meta_path, meta)
+        except OSError as exc:
+            logger.warning("写入 meta.json delivery_status 失败: %s", exc)
 
     # ──────────────────────────────────────────────
     # 各步骤实现
@@ -647,6 +709,33 @@ class PipelineRunner:
 
         return True
 
+    def _align_implicit_slug(self) -> None:
+        """续跑时若用户未显式传 ``--slug``，且输出目录已有同中文名角色的 slug，则沿用该 slug。
+
+        解决典型体验问题：第一次 ``--name X --slug custom`` 运行后，第二次只写
+        ``--name X --resume``（忘了带自定义 slug），按拼音重新推 slug 会被身份防线误判为错配。
+        仅当中文角色名一致（或目录数据尚无名字记录）才对齐；显式传入 slug 或角色名不同仍严格拦截。
+        """
+        cfg = self.config
+        if cfg.slug_explicit:
+            return
+        out = Path(cfg.output_dir)
+        for fname in (ARTIFACT.CONTEXT, ARTIFACT.META, ARTIFACT.OPERATOR_DATA):
+            data = load_json_safe(out / fname)
+            if not isinstance(data, dict):
+                continue
+            existing_slug = str(data.get("slug") or "").strip()
+            existing_name = str(data.get("character") or data.get("name_zh") or data.get("name") or "").strip()
+            if existing_slug and (not existing_name or existing_name == cfg.name):
+                try:
+                    clean = validate_slug(existing_slug)
+                except ValueError:
+                    continue
+                if clean != cfg.slug:
+                    logger.info("沿用输出目录中已有角色 slug：%s（替代自动推导的 %s）", clean, cfg.slug)
+                    cfg.slug = clean
+                return
+
     def step_annotate(self) -> bool:
         """步骤 2: 语境化标注
 
@@ -656,6 +745,7 @@ class PipelineRunner:
         再由 AI Agent 基于量化数据生成 knowledge.md / persona.md。
         """
         cfg = self.config
+        self._align_implicit_slug()
         operator_json = str(Path(cfg.output_dir) / ARTIFACT.OPERATOR_DATA)
         knowledge_md = str(Path(cfg.output_dir) / "knowledge.md")
         context_json = str(Path(cfg.output_dir) / ARTIFACT.CONTEXT)
@@ -673,6 +763,18 @@ class PipelineRunner:
                 op_obj.get("error") if isinstance(op_obj, dict) else "损坏",
             )
             return False
+        # 本地资料（parse_local_file 无 frontmatter name_zh 时）可能没有 name_zh/slug，
+        # 若不补齐会让 context_annotator 产出 character="" 的空名上下文。
+        if not str(op_obj.get("name_zh") or op_obj.get("name") or "").strip() and cfg.name:
+            op_obj["name_zh"] = cfg.name
+            op_obj.setdefault("slug", cfg.slug)
+            try:
+                from shared_utils import atomic_write_json
+
+                atomic_write_json(operator_json, op_obj)
+                logger.info("已为本地 %s 回填角色名 name_zh=%s", operator_json, cfg.name)
+            except OSError as exc:
+                logger.warning("回填 name_zh 写入失败（不阻断标注）: %s", exc)
 
         # 身份校验：目录里的原始数据必须是本次角色，否则整份档案会张冠李戴
         data_name, data_slug = _operator_identity(cfg.output_dir)
@@ -999,13 +1101,181 @@ def step_write(name: str, output_dir: str, slug: str) -> bool:
 # ──────────────────────────────────────────────
 
 
+def _nonempty_md(path: Path) -> bool:
+    try:
+        return path.is_file() and bool(path.read_text(encoding="utf-8", errors="replace").strip())
+    except OSError:
+        return False
+
+
+def collect_pipeline_status(output_dir: str, slug: str = "", name: str = "") -> dict[str, Any]:
+    """只读收集角色目录的进度、校验摘要与下一步动作（不联网、不写盘）。
+
+    与 CLI ``--status`` / ``--json`` 共用同一份报告结构，供 Agent 或脚本机器读取。
+    """
+    out = Path(output_dir)
+    if not out.is_dir():
+        return {
+            "status": "not_found",
+            "overall_status": "not_found",
+            "output_dir": str(out),
+            "slug": slug,
+            "name": name,
+            "error": f"角色目录不存在：{out}",
+            "next_action": {
+                "action": "run_pipeline",
+                "reason": "角色目录尚不存在，请先运行 python3 tools/pipeline.py --name <角色名> 创建。",
+            },
+        }
+
+    meta = load_json_safe(out / ARTIFACT.META)
+    meta_d = meta if isinstance(meta, dict) else {}
+    ctx_raw = load_json_safe(out / ARTIFACT.CONTEXT)
+    ctx_d = ctx_raw if isinstance(ctx_raw, dict) else {}
+    od_raw = load_json_safe(out / ARTIFACT.OPERATOR_DATA)
+    od_d = od_raw if isinstance(od_raw, dict) else {}
+
+    resolved_name = (
+        str(name or "").strip()
+        or str(meta_d.get("name") or "").strip()
+        or str(ctx_d.get("character") or "").strip()
+        or str(od_d.get("name_zh") or od_d.get("name") or "").strip()
+        or slug
+        or out.name
+    )
+    resolved_slug = (
+        str(slug or "").strip()
+        or str(meta_d.get("slug") or "").strip()
+        or str(ctx_d.get("slug") or "").strip()
+        or str(od_d.get("slug") or "").strip()
+        or out.name
+    )
+
+    steps_done = {
+        "fetch": _step_completed(str(out), "fetch", resolved_slug),
+        "annotate": _step_completed(str(out), "annotate", resolved_slug),
+        "analyze": _step_completed(str(out), "analyze", resolved_slug),
+        # validate 在 --resume 判据中刻意永不跳过；对外状态报告展示其产物是否已落盘
+        "validate": (out / ARTIFACT.VALIDATION).is_file() or (out / ARTIFACT.PERSONA_VALIDATION).is_file(),
+        "write": (
+            (out / ARTIFACT.META).is_file()
+            and (out / ARTIFACT.SKILL_MD).is_file()
+            and _nonempty_md(out / "knowledge.md")
+            and _nonempty_md(out / "persona.md")
+        ),
+    }
+    completed_steps = [k for k, v in steps_done.items() if v]
+
+    missing_deliverables = [fn for fn in ("knowledge.md", "persona.md") if not _nonempty_md(out / fn)]
+
+    pv = load_json_safe(out / ARTIFACT.PERSONA_VALIDATION)
+    pv_d = pv if isinstance(pv, dict) else {}
+    pv_score: float | None = None
+    raw_pv_score = pv_d.get("overall_score")
+    if raw_pv_score is not None and not pv_d.get("error"):
+        try:
+            pv_score = float(raw_pv_score)
+        except (TypeError, ValueError):
+            pv_score = None
+    canon = load_json_safe(out / ARTIFACT.VALIDATION)
+    canon_d = canon if isinstance(canon, dict) else {}
+    canon_summary = canon_d.get("summary")
+    canon_summary_d = canon_summary if isinstance(canon_summary, dict) else {}
+    try:
+        canon_conflicted = int(canon_summary_d.get("conflicted", 0) or 0)
+    except (TypeError, ValueError):
+        canon_conflicted = 0
+
+    validation_info: dict[str, Any] = {
+        "has_persona_report": bool(pv_d),
+        "persona_score": pv_score,
+        "persona_grade": pv_d.get("grade") if isinstance(pv_d.get("grade"), str) else None,
+        "has_canon_report": bool(canon_d),
+        "canon_conflicted": canon_conflicted,
+    }
+
+    pipeline_data_ready = (out / ARTIFACT.CONTEXT).is_file() and steps_done["analyze"]
+    validation_problem = (pv_score is not None and pv_score < 60.0) or canon_conflicted > 0 or bool(pv_d.get("error"))
+
+    is_skeleton_only = meta_d.get("delivery_status") == "skeleton_only"
+    if not pipeline_data_ready:
+        overall_status = "in_progress"
+    elif missing_deliverables and is_skeleton_only:
+        overall_status = "skeleton_only"
+    elif missing_deliverables:
+        overall_status = "awaiting_draft"
+    elif validation_problem:
+        overall_status = "needs_revision"
+    else:
+        overall_status = "ready"
+
+    resume_cmd = f'python3 tools/pipeline.py --name "{resolved_name}" --output-dir "{out}" --resume'
+    strict_resume_cmd = resume_cmd + " --strict"
+    brief_path = out / "agent_brief.md"
+
+    if overall_status == "in_progress":
+        next_action: dict[str, Any] = {
+            "action": "run_pipeline",
+            "command": resume_cmd,
+            "reason": "量化数据或上下文产物尚未齐备，先运行流水线数据阶段。",
+        }
+    elif overall_status in ("awaiting_draft", "skeleton_only"):
+        reason = "读取 agent_brief.md（含硬契约、量化约束与原声证据）撰写缺失正文，完成后运行 after_write_command。"
+        if overall_status == "skeleton_only":
+            reason = "当前为 --allow-incomplete 骨架交付；" + reason
+        next_action = {
+            "action": "compose_draft",
+            "brief_path": str(brief_path),
+            "brief_exists": brief_path.is_file(),
+            "files": missing_deliverables,
+            "prompt_templates": [
+                "tools/_prompts/knowledge_builder.md",
+                "tools/_prompts/persona_builder.md",
+            ],
+            "after_write_command": strict_resume_cmd,
+            "reason": reason,
+        }
+    elif overall_status == "needs_revision":
+        next_action = {
+            "action": "revise_and_revalidate",
+            "brief_path": str(brief_path),
+            "reports": [
+                str(out / fn) for fn in (ARTIFACT.PERSONA_VALIDATION, ARTIFACT.VALIDATION) if (out / fn).is_file()
+            ],
+            "command": strict_resume_cmd,
+            "reason": "正文已存在但校验分数 <60 或存在设定冲突，请结合简报第 2 节与校验报告定向修订。",
+        }
+    else:
+        next_action = {
+            "action": "done",
+            "skill_dir": str(out),
+            "skill_md": str(out / ARTIFACT.SKILL_MD),
+            "reason": "正文齐备且基础校验通过，可直接挂载该目录作为角色 Skill 使用。",
+        }
+
+    return {
+        "status": overall_status,
+        "overall_status": overall_status,
+        "slug": resolved_slug,
+        "name": resolved_name,
+        "output_dir": str(out),
+        "delivery_status": meta_d.get("delivery_status"),
+        "steps": steps_done,
+        "completed_steps": completed_steps,
+        "missing_deliverables": missing_deliverables,
+        "brief_path": str(brief_path),
+        "validation": validation_info,
+        "next_action": next_action,
+    }
+
+
 def main():
     cli.require_assets()
 
     parser = argparse.ArgumentParser(
-        description="明日方舟角色蒸馏流水线 —— 一键从 PRTS 数据生成 AI Skill",
+        description="明日方舟角色蒸馏流水线 —— 统一编排数据获取、量化分析、校验与 Skill 骨架/摘要生成",
     )
-    parser.add_argument("--name", required=True, help="角色中文名（如 特蕾西娅）")
+    parser.add_argument("--name", required=False, help="角色中文名（如 特蕾西娅；--status 时可省略）")
     parser.add_argument("--slug", help="角色 slug（自动从名称生成）")
     parser.add_argument(
         "--step",
@@ -1014,7 +1284,20 @@ def main():
         help="执行步骤（默认 full）",
     )
     parser.add_argument("--output-dir", help="输出目录（默认 operators/<slug>）")
-    parser.add_argument("--skip-fetch", action="store_true", help="跳过 PRTS 数据获取")
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="只读查询当前角色目录的进度与下一步建议（输出 JSON，不联网、不写文件）",
+    )
+    parser.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="运行结束后在 stdout 最后一行输出单行 JSON 状态报告（含 status / overall_status / next_action）",
+    )
+    parser.add_argument(
+        "--skip-fetch", action="store_true", help="跳过 PRTS 数据获取（使用目录中已有 operator_data.json）"
+    )
     parser.add_argument(
         "--mode",
         choices=[MODE_SUBPROCESS, MODE_FUNCTION],
@@ -1024,7 +1307,7 @@ def main():
     parser.add_argument(
         "--resume",
         action="store_true",
-        help="断点续传：检测已有中间产物，跳过已完成的步骤",
+        help="断点续传：检测已有中间产物，跳过已完成的步骤（validate 永不跳过，保证正文修改后重新校验）",
     )
     parser.add_argument("--dry-run", action="store_true", help="仅打印计划，不执行")
     parser.add_argument(
@@ -1042,14 +1325,15 @@ def main():
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="严格模式：将原本只 warning 的降级情况（如剧情提取失败、"
-        "无源文件可验证、分析工具失败）视为失败，用于 CI 和自动化场景暴露隐藏问题",
+        help=(
+            "严格模式：把降级情况、校验未达标（如 Persona <60 / 设定冲突）以及缺少 AI 正文"
+            "视为失败（退出码 1），用于 CI 与成品验收"
+        ),
     )
     parser.add_argument(
         "--allow-incomplete",
         action="store_true",
-        help="允许 full 流水线在 knowledge.md / persona.md 尚未由 AI 生成时仅以骨架状态结束并返回成功"
-        "（默认缺少正文视为未完成、返回非 0 退出码）",
+        help="显式允许 full 流水线在 knowledge.md / persona.md 尚未生成时仅以骨架交付（状态 skeleton_only，退出码 0）",
     )
     parser.add_argument(
         "--discover",
@@ -1064,8 +1348,36 @@ def main():
 
     args = parser.parse_args()
 
-    # --skip-fetch 的离线短路已收敛到 PipelineRunner._offline_scope（执行期间生效、结束恢复），
-    # 避免在进程环境变量里永久留下 ARKNIGHTS_OFFLINE=1 影响外部调用方后续任务
+    # --status 只读分支：不构造会落盘的 runner，支持只传 --slug 或 --output-dir
+    if args.status:
+        slug_for_status = (args.slug or "").strip()
+        derived_slug = slug_for_status
+        if not derived_slug and args.name:
+            from game_data_parser import to_slug
+
+            derived_slug = to_slug(args.name.strip())
+        if args.output_dir:
+            status_dir = args.output_dir
+        elif derived_slug:
+            status_dir = str(assets.default_base_dir() / derived_slug)
+        else:
+            cli.fail_usage("--status 需要 --name、--slug 或 --output-dir 中的至少一个")
+            return
+        # 仅显式传 --slug 时才覆盖 slug；否则优先读取目录里 meta.json/context.json 已落盘的 slug，
+        # 避免自定义过 slug 的角色在只读查询时按中文名拼音重算 slug 而误报「slug 不一致」警告。
+        report = collect_pipeline_status(status_dir, slug=slug_for_status, name=args.name or "")
+        if not report.get("slug") and derived_slug:
+            report["slug"] = derived_slug
+        cli.safe_print(json.dumps(report, ensure_ascii=False, indent=2))
+        if report.get("status") == "not_found":
+            sys.exit(1)
+        return
+
+    if not (args.name or "").strip():
+        cli.fail_usage("执行流水线必须提供 --name <角色中文名>（若仅查询进度请使用 --status）")
+        return
+
+    # --skip-fetch 的离线短路收敛在 PipelineRunner._offline_scope 内，不永久污染进程环境
     if args.skip_fetch:
         logger.info("--skip-fetch：运行期间启用离线模式（ARKNIGHTS_OFFLINE=1）")
 
@@ -1087,13 +1399,31 @@ def main():
         )
     except ValueError as e:
         cli.fail_usage(f"配置验证失败: {e}")
+        return
 
     runner = PipelineRunner(cfg)
 
     success = runner.run_full() if args.step == "full" else runner.run_step(args.step)
 
-    if not success:
-        sys.exit(1)
+    exit_code = 0 if success else 1
+    # 人机交接态语义：非严格模式下「等 AI 写正文」是正常流转，不当作程序故障返回非 0；
+    # --strict（CI/成品验收）下缺正文依然非 0。
+    if not success and args.step == "full" and runner.status == "awaiting_draft" and not cfg.strict:
+        exit_code = 0
+
+    if args.as_json:
+        report = collect_pipeline_status(cfg.output_dir, slug=cfg.slug, name=cfg.name)
+        report["overall_status"] = report.get("status")
+        if args.step == "full":
+            report["status"] = runner.status if runner.status != "init" else ("completed" if success else "failed")
+        else:
+            report["status"] = "completed" if success else "failed"
+        report["exit_code"] = exit_code
+        report["success"] = exit_code == 0
+        cli.safe_print(json.dumps(report, ensure_ascii=False))
+
+    if exit_code != 0:
+        sys.exit(exit_code)
 
 
 if __name__ == "__main__":

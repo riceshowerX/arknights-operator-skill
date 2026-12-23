@@ -13,8 +13,8 @@
   <a href="https://github.com/riceshowerX/arknights-operator-skill/releases"><img src="https://img.shields.io/github/v/release/riceshowerX/arknights-operator-skill?display_name=tag&label=release&color=2563EB" alt="Release"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-2563EB.svg" alt="Python"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-0-0F172A.svg" alt="Zero runtime dependencies"></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/tests-709%20passed-059669.svg" alt="Tests"></a>
-  <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-67.84%25%20(gate%20%E2%89%A566%25)-059669.svg" alt="Coverage"></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/tests-735%20passed-059669.svg" alt="Tests"></a>
+  <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-72.64%25%20(gate%20%E2%89%A566%25)-059669.svg" alt="Coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0F172A.svg" alt="License"></a>
 </p>
 
@@ -51,7 +51,7 @@
 |---|---|---|
 | 写一段很长的 system prompt | 设定、口癖、关系混在一堆，模型按概率挑着遵守 | **Knowledge / Persona 双轨分离**：事实归 `knowledge.md`，行为归 `persona.md`（Layer 0 核心 + Layer 1–5 分层 + Correction 纠错层） |
 | 纯手写角色卡 | 凭语感写，改一处通读全文，不知道有没有写偏 | **从原声台词量化**：8 维语言指纹、9 种话语行为分布、关系强度与跨期演变先从真实台词统计出来 |
-| 把 Wiki 全文塞进上下文 | 背景故事淹没说话风格，token 成本高且信号被稀释 | **先降维再注入**：`data_injector` 把指纹、画像、关系图谱格式化成紧凑的数据约束块 |
+| 把 Wiki 全文塞进上下文 | 背景故事淹没说话风格，AI 对着百分比空想台词 | **证据简报编译（`agent_brief.py`）**：把量化约束 + 按对象/行为/场景分层抽样的**原声台词证据库** + 上轮校验问题编译成一份 `agent_brief.md` |
 | LoRA / 微调 | 训练成本、黑盒不可解释、改了难回滚 | **零训练**：全部是纯文本与 JSON，可 diff、可 review，自带含 `context.json` 的版本快照与回滚 |
 
 ### 一句话边界
@@ -87,38 +87,47 @@ flowchart LR
         E4["时序切片与效应量"] --> F4["temporal_slices.json"]
     end
 
-    subgraph S4["④ 成文（AI Agent）"]
-        G1["按 _prompts/knowledge_builder.md"] --> H1["knowledge.md"]
-        G2["按 _prompts/persona_builder.md"] --> H2["persona.md"]
+    subgraph S4["④ 证据简报编译（agent_brief.py）"]
+        B0["agent_brief.py<br/>资料卡 + 上轮问题 + 量化约束<br/>+ 分层原声抽样 + 时间线"] --> B1M["agent_brief.md"]
     end
 
-    subgraph S5["⑤ 校验 validate（Python）"]
+    subgraph S5["⑤ 成文与修订（AI Agent）"]
+        G1["按 knowledge_builder.md"] --> H1["knowledge.md"]
+        G2["按 persona_builder.md<br/>参考原声证据写台词"] --> H2["persona.md"]
+    end
+
+    subgraph S6["⑥ 校验 validate（Python）"]
         I1["persona_validator.py<br/>拿原声台词反测人格"] --> J1["persona_validation.json"]
         I2["canon_checker.py<br/>多来源设定与误区交叉核对"] --> J2["validation.json"]
     end
 
-    subgraph S6["⑥ 落盘与快照 write"]
-        K1["skill_writer.py → SKILL.md / meta.json"] --> L1["version_manager.py<br/>快照归档与回滚"]
+    subgraph S7["⑦ 交付与快照 write"]
+        K1["skill_writer.py<br/>入戏版 SKILL.md / meta.json"] --> L1["version_manager.py<br/>快照归档与回滚"]
     end
 
-    S1 --> S2 --> S3
-    S3 -- "data_injector 注入量化上下文" --> S4
-    S4 --> S5 --> S6
-    S6 -- "追加资料 / 对话纠正后 --resume" --> S2
+    S1 --> S2 --> S3 --> S4
+    S4 -- "读 agent_brief.md（无需手工拼上下文）" --> S5
+    S5 --> S6
+    S6 --> S7
+    S7 -- "正文未齐：pending_ai_draft<br/>补齐后 --resume --strict 重跑校验" --> S6
+    S7 -- "定稿刷新 SKILL.md 底线速览" --> L1
 
     classDef blue fill:#EFF6FF,stroke:#2563EB,color:#1E3A8A,stroke-width:1px;
     classDef dark fill:#0F172A,stroke:#0F172A,color:#F8FAFC,stroke-width:1px;
-    class A1,A2,B1,E1,E2,E3,E4,I1,I2 blue;
-    class H1,H2 dark;
+    class A1,A2,B1,E1,E2,E3,E4,B0,I1,I2 blue;
+    class H1,H2,B1M dark;
 ```
 
-三个阶段的职责严格切开：
+> 说明：Mermaid 图展示数据与创作流向；`pipeline.py` 的步骤名与顺序契约仍是 `fetch` → `annotate` → `analyze` → `validate` → `write`（`STEP_ARTIFACTS` 未变），`agent_brief.md` 在流水线收尾自动生成，并在每次 `full` 运行后结合最新校验反馈刷新。
+
+流水线把「可客观统计与可抽取的证据」交给 Python，把「语言表达创作」交给 AI，最后再用 Python 拿真实台词把写出来的东西测一遍：
 
 | 阶段 | 执行者 | 产物 | 为什么这样做 |
 |---|---|---|---|
-| **量化** | Python 脚本（纯标准库） | `context.json`、4 类画像 JSON | 可复现、有测试覆盖、不编造角色没说过的话 |
-| **成文** | AI Agent | `knowledge.md`、`persona.md` | 自然语言表达交给模型，输入被约束在量化证据内 |
-| **校验** | Python 脚本 | `persona_validation.json`、`validation.json` | 写完不是结束——用原声台词和设定来源反查，支持 `--strict` 阻断低质交付 |
+| **量化** | Python 脚本（纯标准库） | `context.json`、4 类画像 JSON | 可复现、不编造角色没说过的话 |
+| **证据简报** | `agent_brief.py`（纯本地计算） | `agent_brief.md` | 把数字约束与**分层抽样的原声台词**放在一起，AI 写「你会怎么说」有据可依而非对着百分比空想；自动带上轮校验薄弱项，支持定向修订 |
+| **成文** | AI Agent | `knowledge.md`、`persona.md` | 优先读 `agent_brief.md` 与 `tools/_prompts/` 契约写作，无需手工跑命令再复制长段上下文 |
+| **校验与交付** | Python 脚本 | `persona_validation.json`、`validation.json`、入戏版 `SKILL.md` | 写完用原声台词和设定来源反查；`SKILL.md` 自动同步最新核心规则，挂载即可扮演 |
 
 ---
 
@@ -194,8 +203,12 @@ flowchart LR
 ### 6. 为长期维护而生的工程细节
 
 - **单一产物契约**：所有文件名集中在 `tools/artifacts.py`，消除「写 `story_data.json` 读 `story.json`」这类契约漂移（旧名 `story.json` 保留只读兼容）。
-- **断点续传不误判**：`--resume` 按产物非空/非损坏 JSON 判断，不依赖会被原地回写的 `context.json` mtime。
-- **缺正文不谎报完成**：完整 `full` 流水线在 `knowledge.md` / `persona.md` 未由 AI 写好时返回非 0，并把 `meta.json` 标记为 `delivery_status: "pending_ai_draft"`；显式加 `--allow-incomplete` 才允许骨架模式成功。
+- **单执行主干（v3.9.0）**：根 `SKILL.md` 收敛为围绕 `pipeline.py` 的薄编排 SOP，不再维护另一套手敲 14 条子命令的平行流程（旧文档曾把输出写成 `/tmp/operator_data_out.txt` 却去读 `/tmp/operator_data.json`、漏传 `--output` 导致图谱不落盘，现已根除并有测试防回归）。
+- **断点续传不误判 + 智能 slug 沿用**：`--resume` 按产物非空/非损坏 JSON 判断；第一次用自定义 `--slug mobi-test` 跑过，第二次只写 `--name 莫比测试员 --resume`（没再传 `--slug`）时会自动沿用目录里已有的 slug，不会被误判「角色错配」（不同中文角色名或显式传错 slug 仍严格拦截）。
+- **状态机与退出码各司其职（v3.9.0）**：非严格 `full` 遇到 `knowledge.md` / `persona.md` 未写齐时，属于正常的人机交接态 `awaiting_draft`（返回退出码 **0**，`meta.delivery_status: "pending_ai_draft"`）；`--strict` 下缺正文或质量/设定不达标仍返回 **1**。补齐正文重跑 `--resume` 后，`meta.delivery_status` 自动变为 `"ready"`。显式 `--allow-incomplete` 对应 `"skeleton_only"`。
+- **生成物 `SKILL.md` 挂载即入戏（v3.9.0）**：自动产出合规 frontmatter（仅 `name` / `description`）、「你是 X」入戏指令、资料加载顺序、冲突优先级、从 `persona.md` 提取的 Layer 0/5 核心底线速览和防出戏红线。`<!-- BEGIN/END SKILL BODY -->` 标记外的手写段落原样保留，无标记的自定义 `SKILL.md` 默认不碰；`run_full` 收尾统一刷新，即使 `--resume` 跳过 `write` 步骤也能同步最新规则。
+- **`parse_persona` 容错解析（v3.9.0）**：改为标题树解析，兼容 `## Layer N` / `### Layer N` / 中文别名标题、同级附录自动截断、Layer 1 散文回退提取、高频词多分隔符（顿号/逗号/引号/空格）切分与 `{占位符}` 过滤。
+- **去角色硬编码（v3.9.0）**：Prompt 模板与根 `SKILL.md` 不再内嵌「特蕾西娅专属」段落（避免蒸馏 W 等其它干员时串味）；特蕾西娅考证预设移入 `docs/presets/theresa.md` 按需读取；误区唯一事实来源是 `tools/_data/misconceptions.json`。
 - **确定性 slug**：`to_slug` 使用随包内置的 GB2312 全量 6763 汉字拼音表与多音词组表（`tools/_pinyin_chars.py`）+ `pinyin_map.json`，运行时**不依赖、不导入 `pypinyin`**——装与不装结果 100% 一致。
 - **版本可回滚**：`version_manager.py` 快照包含 `knowledge.md`、`persona.md`、`SKILL.md`、`meta.json`、`context.json`，回滚时同步恢复 `meta.version` 与语境数据；版本号按数值排序（`v1.2` 在 `v1.10` 前）。
 
@@ -222,7 +235,7 @@ python3 tools/pipeline.py --help
 ```
 
 安装方式 A / B 后会获得命令行入口 **`arknights-distill`**（等价于 `python3 tools/pipeline.py`）。
-若要从 Release 页面下载 wheel 安装，直接 `pip install arknights_operator_skill-3.8.2-py3-none-any.whl` 即可。
+若要从 Release 页面下载 wheel 安装，直接 `pip install arknights_operator_skill-3.9.0-py3-none-any.whl` 即可。
 
 ### 2. 30 秒离线体验（不联网、不写仓库目录）
 
@@ -237,7 +250,10 @@ python3 tools/persona_validator.py \
 # ② 把 W 的量化指纹与关系图谱注入为一段 Prompt 数据约束（输出到终端查看）
 python3 tools/data_injector.py --slug w --section fingerprint --section relationships
 
-# ③ 预览一次流水线执行计划（dry-run 不落盘、不抓取）
+# ③ 为 W 编译一份证据简报（--no-write 只打印到终端，不污染仓库目录）
+python3 tools/agent_brief.py --slug w --stdout --no-write | head -n 40
+
+# ④ 预览一次流水线执行计划（dry-run 不落盘、不抓取）
 ARKNIGHTS_OFFLINE=1 python3 tools/pipeline.py --name W --slug w --skip-fetch --dry-run
 ```
 
@@ -257,29 +273,34 @@ python3 tools/persona_validator.py \
 以干员「阿米娅」为例（需联网访问 PRTS Wiki，或在本地已有数据时加 `--skip-fetch`）：
 
 ```bash
-# Step 1：抓取 + 标注 + 量化 + 生成 Skill 骨架
+# Step 1：抓取 + 标注 + 量化 + 自动生成证据简报与 Skill 骨架
 # 指定剧情页（可多次 --chapter），或者用 --discover 自动搜索活动关卡前缀（如 DM、BB、SV）
-arknights-distill --name 阿米娅 \
+arknights-distill --name 阿米娅 --json \
   --chapter "7-10 暗淡者之火/BEG" \
   --chapter "M8-8 苏醒，浮出梦乡/BEG"
 
-# 首次运行到 write 后：
-# - 已生成 operators/<slug>/ 下的 operator_data.json、context.json、4 份画像 JSON、SKILL.md、meta.json
-# - 由于 knowledge.md / persona.md 还没有 AI 正文，本次运行会返回退出码 1，
-#   并在 meta.json 写入 delivery_status = "pending_ai_draft" 与 missing_deliverables
+# 首次运行完成后（非严格模式）：
+# - 退出码为 0，stdout 最后一行 JSON 显示 status = "awaiting_draft"、next_action.action = "compose_draft"
+# - operators/<slug>/ 下已生成 operator_data.json、context.json、4 份画像 JSON、agent_brief.md、SKILL.md、meta.json
+# - meta.json 记录 delivery_status = "pending_ai_draft" 与 missing_deliverables（knowledge.md、persona.md）
+# - 若加 --strict，则缺正文返回退出码 1（适合 CI 验收成品）
 ```
 
 接着让 AI Agent 完成正文并续跑：
 
-1. **AI 成文**：让 Agent（或直接参考 `tools/_prompts/knowledge_builder.md` 与 `persona_builder.md`）结合 `data_injector` 产出的量化上下文撰写 `operators/<slug>/knowledge.md` 和 `operators/<slug>/persona.md`（如果你把本仓库挂载为 Agent Skill，直接对它说「帮我创建一个明日方舟角色skill：阿米娅」，Agent 会按根 `SKILL.md` 自动串起整个流程，包括写正文和校验修改）。
-2. **续跑校验与交付**（`--resume` 会跳过已完成的 fetch/annotate/analyze，重新执行 validate 和 write）：
+1. **AI 成文**：让 Agent **直接读取 `operators/<slug>/agent_brief.md`**（内含写作硬契约、基础资料卡、量化约束、按对象/行为/场景分层抽样的原声台词、上轮校验问题），按 `tools/_prompts/knowledge_builder.md` 与 `persona_builder.md` 撰写 `knowledge.md` 和 `persona.md`。
+   - 如果你把本仓库挂载为 Agent Skill（根 `SKILL.md`），直接说「帮我创建一个明日方舟角色skill：阿米娅」即可——Agent 会按根 `SKILL.md` 自动串起「跑流水线 → 读简报写正文 → `--resume --strict` 校验修订」全流程。
+2. **续跑严格校验与交付**（`--resume` 跳过已完成的 fetch/annotate/analyze，重新执行 `validate`）：
 
    ```bash
-   arknights-distill --name 阿米娅 --resume
-   # 需要严格把关设定冲突与低分人格时追加 --strict
+   arknights-distill --name 阿米娅 --resume --strict --json
+   # 若首次用过自定义 --slug（如 --slug my-amiya），续跑忘带 --slug 也会自动沿用目录里的 slug
    ```
 
-> **只想要骨架文件？** 加 `--allow-incomplete`，允许缺少 AI 正文时以骨架状态返回退出码 0。断点续传判据 `write` 要求 `meta.json` + `SKILL.md` + `knowledge.md` + `persona.md` **四个文件都非空**，因此只生成骨架绝不会被后续 `--resume` 误判为已完成。
+   - 通过严格门禁后：`status = "completed"`、`overall_status = "ready"`，`meta.json` 的 `delivery_status` 变为 `"ready"`，且 `SKILL.md` 的「核心底线速览」自动同步你刚写的 `persona.md`。
+   - 如果分数或设定冲突不达标（退出码 `1`）：重新生成一次简报 `python3 tools/agent_brief.py --slug <slug>`，简报第 2 节「本轮优先修订清单」会自动汇总薄弱层、问题例句和冲突声明，修改正文后再 `--resume --strict` 即可。
+
+> **只想要骨架文件？** 加 `--allow-incomplete`，允许缺少 AI 正文时以 `skeleton_only` 状态返回退出码 0。断点续传判据 `write` 要求 `meta.json` + `SKILL.md` + `knowledge.md` + `persona.md` **四个文件都非空**，因此只生成骨架绝不会被后续 `--resume` 误判为已完成。
 
 常用抓取控制：
 
@@ -294,15 +315,26 @@ arknights-distill --name 阿米娅 \
 
 仓库根目录的 `SKILL.md` 就是一个完整的 Agent Skill（frontmatter `name: create-operator`，兼容 `name` / `description` / `allowed-tools` / `metadata` 规范）。在支持 Agent Skills 的客户端（如 Claude Code）中，将本仓库作为 skill 目录挂载或放入技能目录后，可直接触发：
 
-| 触发指令 / 说法 | 作用 |
+| 触发说法（自然语言即可） | 作用 |
 |---|---|
-| `/create-operator`、`帮我创建一个明日方舟角色skill`、`我想蒸馏一个角色` | 全流程创建新角色 Skill |
-| `/update-operator <slug>`、`我有新资料`、`这不对 / 她不会这样` | 进入进化模式：追加资料或写入对话纠正 |
-| `/list-operators` | 列出已生成的角色 Skill |
+| 「帮我创建一个明日方舟角色skill：阿米娅」「我想蒸馏一个角色」 | 全流程创建新角色 Skill（跑流水线 → 读简报成文 → 严格校验修订） |
+| 「我有新资料」「这不对 / 她不会这样」（在角色对话中纠正） | 进入进化模式：追加资料或写入 `persona.md` 的 `Correction` 层 |
+| 「列出已生成的干员 Skill」「查看阿米娅进度」 | 对应命令行管理命令（如下），无需记忆伪斜杠命令 |
 
-**方式二：在自有 Agent 项目中引用生成的产物**
+对应的**真实命令行管理命令**（可直接复制运行）：
 
-蒸馏产物默认存放在 `<项目根>/operators/<slug>/`（可用 `--base-dir` 或环境变量 `ARKNIGHTS_OPERATORS_DIR` 修改），目录内的 `SKILL.md` 是入口说明，`persona.md` 是人格约束，`knowledge.md` 是背景知识库。你也可以通过 `tools/data_injector.py` 把其中的量化数据段（`--section fingerprint|speech_acts|relationships|temporal|context`）嵌入任何自定义 Prompt。
+```bash
+python3 tools/skill_writer.py --action list                                  # 列出已有角色 Skill
+python3 tools/pipeline.py --output-dir operators/w --status                  # 查询某角色流水线进度
+python3 tools/version_manager.py --action list --slug w                      # 查看历史快照
+```
+
+**方式二：把生成的角色目录单独挂载为角色 Skill（v3.9.0 重点）**
+
+每个角色目录 `operators/<slug>/`（可用环境变量 `ARKNIGHTS_OPERATORS_DIR` 修改默认根目录）本身就是**一个可直接挂载的角色 Agent Skill**：目录里的 `SKILL.md` 已带标准 frontmatter、`name: <slug>`、「你是 X」入戏指令、Layer 0/5 核心底线速览和防出戏红线；客户端加载该目录时会先读 `SKILL.md`，再按 `资料加载顺序` 按需读取 `persona.md`（核心）与 `knowledge.md`（背景事实），不会一次性把所有文件塞进上下文。
+
+- **增量刷新安全**：`SKILL.md` 的 `<!-- BEGIN/END SKILL BODY -->` 标记外如果你手写了专属补充说明，流水线刷新时会原样保留；若整个 `SKILL.md` 是你完全手写、不含标记的，流水线默认不改动它。
+- **自定义 Prompt 集成**：你也可以用 `tools/agent_brief.py` 生成完整证据简报，或用 `tools/data_injector.py --section fingerprint|speech_acts|relationships|temporal|context` 只取某一段量化约束嵌入自有应用。
 
 ---
 
@@ -312,8 +344,8 @@ arknights-distill --name 阿米娅 \
 
 | 参数 | 取值 / 默认 | 说明 |
 |---|---|---|
-| `--name` | 必填 | 角色中文名（如 `特蕾西娅`） |
-| `--slug` | 默认由名称生成 | 目录与标识 slug，自动做规范化与合法性校验 |
+| `--name` | `full`/单步必填；`--status` 时可省 | 角色中文名（如 `特蕾西娅`）；`--status` 只传 `--output-dir` 时无需提供 |
+| `--slug` | 默认由名称生成 | 目录与标识 slug（规范化与合法性校验）；未显式指定时续跑自动沿用目录已有同角色 slug |
 | `--step` | `fetch` / `annotate` / `analyze` / `validate` / `write` / `full`（默认 `full`） | 单独执行某一步或完整流程 |
 | `--output-dir` | 默认 `operators/<slug>` | 指定输出目录 |
 | `--skip-fetch` | flag | 跳过 PRTS 抓取，并在运行期间临时启用离线模式（结束后自动恢复原环境变量） |
@@ -322,7 +354,9 @@ arknights-distill --name 阿米娅 \
 | `--dry-run` | flag | 只打印执行计划，不运行 |
 | `--interactive` | flag | 标注后逐条人工复核低置信度（`low`/`unknown`）与语料级时期归属行 |
 | `--semantic` | flag | 为话语行为分析开启语义兜底（结果不进画像统计，见上文说明） |
-| `--strict` | flag | 严格模式：剧情抓取失败、缺少源文件、分析失败或设定/人格校验不达标视为失败（返回非 0） |
+| `--strict` | flag | 严格模式：剧情抓取失败、缺少源文件、分析失败、**缺少 AI 正文**或设定/人格校验不达标均失败（退出码 1） |
+| `--status` | flag（只读） | 查询进度并打印 JSON，不写盘不联网；可用 `--output-dir` 单独指定目录；目录不存在退出码 1 |
+| `--json` | flag | 在标准输出最后一行追加单行 JSON 运行报告（含 `status`/`overall_status`/`next_action`/`exit_code`），便于脚本/Agent 解析 |
 | `--allow-incomplete` | flag | 允许缺少 AI 正文时以骨架状态成功结束（仅限骨架测试/预生成场景） |
 | `--discover` | 前缀或活动名，如 `DM`、`生于黑夜` | 自动发现匹配的活动剧情子页面（自然排序、分页上限保护） |
 | `--chapter` | 剧情页名，可重复传入 | 手动指定要抓取的剧情页面 |
@@ -339,11 +373,12 @@ arknights-distill --name 阿米娅 \
 | `speech_act_analyzer.py` | 9 类话语行为标注、行为链与画像生成 | `--context-json` `--output-profile` `--semantic` |
 | `relationship_graph.py` | 实体识别、12 类关系抽取、强度与演变计算 | `--context-json` 或 `--input` `--format markdown\|plain` `--operator-db` `--output` |
 | `temporal_slicer.py` | 时序切片、显著性检验与演变规则生成 | `--context-json` `--output` |
+| `agent_brief.py` | 编译给 AI 的证据简报（硬契约、资料卡、上轮修订项、量化约束、分层原声抽样） | `--slug` `--base-dir` `--output-dir` `--max-per-group` `--stdout` `--no-write` |
 | `data_injector.py` | 把量化 JSON 格式化为可注入 Prompt 的 Markdown | `--slug` `--base-dir` `--section`（可多次）`--output` |
-| `persona_validator.py` | 用真实台词反测 Persona，输出六层 + 扩展融合评分 | `--persona` `--dialogues` `--format` 或 `--context-json` `--output` `--strict` |
+| `persona_validator.py` | 用真实台词反测 Persona（标题树容错解析），输出核心层 + 扩展融合评分 | `--persona` `--dialogues` `--format` 或 `--context-json` `--output` `--strict` |
 | `canon_checker.py` | 多来源设定交叉核对与误区检测 | `--sources`（多个）`--misconceptions` `--output` `--strict` |
 | `semantic_matcher.py` | 零训练 TF-IDF 语义原型（检索 / 聚类 / 查重） | `--corpus` `--query` `--top-k` `--mode search\|cluster\|duplicates` |
-| `skill_writer.py` | 生成/合并 `SKILL.md` 与 `meta.json`、列出或删除角色 Skill | `--action create\|list\|delete` `--slug` `--force` `--base-dir` |
+| `skill_writer.py` | 生成/增量刷新入戏版 `SKILL.md` 与 `meta.json`、列出或删除角色 Skill | `--action create\|list\|delete` `--slug` `--force` `--base-dir` |
 | `version_manager.py` | 版本快照备份、回滚（恢复正文与 `context.json`）、版本列表 | `--action backup\|rollback\|list` `--slug` `--version` `--backup` |
 
 ### 环境变量
@@ -375,8 +410,9 @@ arknights-distill --name 阿米娅 \
 | `temporal_slices.json` | `temporal_slicer` | analyze | 时序切片指标、显著性与演变规则 |
 | `validation.json` | **`canon_checker`** | validate | 多来源设定交叉验证报告 |
 | `persona_validation.json` | **`persona_validator`** | validate | Persona 人格一致性评分报告 |
-| `meta.json` | `skill_writer` / `version_manager` | write | 元数据（字段级 merge）；缺正文时含 `delivery_status: "pending_ai_draft"` |
-| `SKILL.md` | `skill_writer` | write | 角色 Skill 入口文件（frontmatter 经 JSON 转义生成，安全合法） |
+| `meta.json` | `skill_writer` / `version_manager` / `pipeline` | write | 元数据（字段级 merge）；含 `delivery_status`（`pending_ai_draft` / `skeleton_only` / `ready` 三态） |
+| `SKILL.md` | `skill_writer`（`run_full` 收尾刷新） | write + 收尾 | **可直接挂载的角色 Skill**：标准 frontmatter、入戏指令、Layer 0/5 底线速览、优先级与红线；标记外手写内容保留 |
+| `agent_brief.md` | `agent_brief`（流水线自动生成/刷新） | 派生产物 | 给 AI 的证据简报（不入 `STEP_ARTIFACTS`，不影响 `--resume` 判据） |
 | `knowledge.md` | **AI Agent** | 成文（非脚本） | 角色知识库：背景、事件、关系、理念 |
 | `persona.md` | **AI Agent** | 成文（非脚本） | 分层人格：Layer 0 核心 + Layer 1–5 + Correction 纠错层 |
 | `versions/` | `version_manager` | write | 版本快照归档目录（`.gitignore` 默认忽略） |
@@ -397,9 +433,17 @@ arknights-distill --name 阿米娅 \
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 成功（或默认非严格模式下完成但报告中有提示项） |
-| `1` | 运行期失败、数据为空未写盘、`--strict` 下质量/设定/人格检查未过，或 `full` 流水线缺少 AI 正文 |
-| `2` | 用法/参数错误或前置条件不满足（含输入文件缺失、非法 slug/版本号、资产自检失败、删除确认 `confirm_required`） |
+| `0` | 成功；**或非严格模式 `full` 正常进入 `awaiting_draft`（等待 AI 写正文的人机交接态）**；或 `--allow-incomplete` 骨架交付；或 `--status` 查询到已存在目录 |
+| `1` | 运行期失败、数据为空未写盘、`--strict` 下缺少 AI 正文或质量/设定/人格检查未过，或 `--status` 查询的目录不存在 |
+| `2` | 用法/参数错误或前置条件不满足（含非 `--status` 模式缺 `--name`、输入文件缺失、非法 slug/版本号、`--max-per-group <= 0`、资产自检失败、`confirm_required`） |
+
+### `collect_pipeline_status` / `--json` 状态字段速查
+
+| 字段 | 取值与含义 |
+|---|---|
+| `overall_status`（`--status` 下的 `status`） | `in_progress`（量化数据未齐）/ `awaiting_draft`（缺 AI 正文）/ `skeleton_only`（显式骨架交付）/ `needs_revision`（正文齐但分数 <60 或设定冲突）/ `ready`（正文齐且基础校验通过）/ `not_found`（目录不存在） |
+| 运行报告 `--json` 的 `status` | 本次执行终态：`completed` / `awaiting_draft` / `skeleton_only` / `failed`（`--status` 下与 `overall_status` 相同） |
+| `next_action.action` | `run_pipeline`（先跑数据阶段）/ `compose_draft`（去读 `brief_path` 写缺失正文）/ `revise_and_revalidate`（按修订清单改正文再校验）/ `done`（可直接挂载使用） |
 
 ### 仓库目录结构
 
@@ -408,15 +452,17 @@ arknights-distill --name 阿米娅 \
 ├── SKILL.md                  # create-operator：给 AI Agent 的完整工作流入口（本仓库即 Skill）
 ├── pyproject.toml            # 包元数据、零依赖声明、ruff/mypy/pytest/coverage 配置
 ├── tools/                    # 生产代码（纯 Python 标准库）
-│   ├── pipeline.py           # 主流水线编排（安装后命令 arknights-distill）
+│   ├── pipeline.py           # 统一流水线主干与状态机（--status / --json；安装后命令 arknights-distill）
+│   ├── agent_brief.py        # 证据简报编译器（分层原声抽样 + 上轮修订项 → agent_brief.md）
+│   ├── skill_writer.py       # 生成/增量刷新「挂载即入戏」的角色 SKILL.md 与 meta.json
 │   ├── artifacts.py          # 产物文件名与步骤判据唯一真源
 │   ├── assets.py / cli.py    # 资产自检加载与统一 CLI 约定（退出码 / 原子写 / UTF-8 输出）
-│   ├── _data/                # 7 个随包分发的 JSON 资产（Schema、名库、规则、词典、拼音表等）
-│   ├── _prompts/             # 7 个随包分发的 AI 成文/分析提示词模板
+│   ├── _data/                # 7 个随包分发的 JSON 资产（Schema、名库、规则、词典、误区库、拼音表等）
+│   ├── _prompts/             # 7 个随包分发的 AI 成文/分析提示词模板（无特定角色硬编码）
 │   └── *.py                  # 抓取、标注、分析、校验、注入、版本管理各模块
-├── operators/                # 自带示例角色产物（w、te-lei-xi-ya），也是默认输出目录
-├── docs/                     # 产物契约、还原度实测、语义匹配设计文档与图标素材
-├── tests/                    # 全量测试（当前 709 项用例通过）与覆盖率说明
+├── operators/                # 自带示例角色产物（w、te-lei-xi-ya，均可直接挂载），也是默认输出目录
+├── docs/                     # 产物契约、还原度实测、presets/（角色专属预设按需读取）与图标素材
+├── tests/                    # 全量测试（当前 735 项用例通过）与覆盖率说明
 └── .github/                  # CI、Release 工作流与打包资产逐项校验脚本
 ```
 
@@ -424,15 +470,16 @@ arknights-distill --name 阿米娅 \
 
 ## 工程质量与测试
 
-### 当前实测基线（v3.8.2）
+### 当前实测基线（v3.9.0，2026-12-23 实测）
 
 | 检查项 | 工具 / 命令 | 结果 |
 |---|---|---|
-| 全量测试（纯标准库环境，不装 `pypinyin`） | `pytest` | **709 passed, 2 subtests passed** |
-| 全量测试（安装 `pypinyin` 环境） | `pytest` | **709 passed, 2 subtests passed**（两种环境结果一致） |
-| 覆盖率（分支覆盖开启） | `--cov=tools --cov-branch` | **67.84%**（语句 5281/7433，分支 2208/3606），CI 门禁 **`--cov-fail-under=66`** |
-| Lint 与格式 | `ruff check` + `ruff format --check` | 0 错误，49 个文件格式全部合规 |
-| 静态类型 | `mypy tools/` | 0 错误（23 个源文件） |
+| 全量测试（纯标准库环境，不装 `pypinyin` / `PyYAML` / `jsonschema`） | `pytest tests/` | **735 passed, 2 subtests passed** |
+| 全量测试（安装 `pypinyin` / `PyYAML` / `jsonschema` 环境） | `pytest tests/` | **735 passed, 2 subtests passed**（两种环境结果一致） |
+| 覆盖率（分支覆盖开启） | `--cov=tools --cov-branch` | **72.64%**（语句 6195/8142 = 76.09%，分支 2562/3914 = 65.46%），CI 门禁 **`--cov-fail-under=66`**（余量 6.64 个百分点） |
+| 新模块 `agent_brief.py` 覆盖率 | 同上 | 综合 **89.46%**（含分层抽样、降级与 CLI 分支） |
+| Lint 与格式 | `ruff check` + `ruff format --check` | 0 错误，51 个文件格式全部合规 |
+| 静态类型 | `mypy tools/` | 0 错误（24 个源文件） |
 | JSON Schema（Draft 2020-12） | 自带两份 `context.json` 对照 `context.schema.json` | 均 0 错误 |
 | Skill frontmatter | 官方 `quick_validate.py` | `Skill is valid!` |
 | 打包与安装 | `python -m build`、`twine check`、`check_packaged_assets.py dist`、wheel 隔离安装 | 7 个 JSON + 7 个 Prompt 全部在包内，安装态运行自检通过 |
@@ -487,13 +534,14 @@ pytest --cov=tools --cov-branch --cov-fail-under=66
 | 文档 | 内容 |
 |---|---|
 | [README_EN.md](README_EN.md) | English documentation |
-| [SKILL.md](SKILL.md) | `create-operator` Agent Skill 工作流与触发指令（支持中英文） |
+| [SKILL.md](SKILL.md) | `create-operator` Agent Skill 工作流（薄编排 SOP：跑主干 → 读简报成文 → 严格闭环） |
+| [docs/presets/theresa.md](docs/presets/theresa.md) | 特蕾西娅专属考证预设与误区参考（仅目标为特蕾西娅时按需读取，避免跨角色串味） |
 | [docs/ARTIFACTS.md](docs/ARTIFACTS.md) | 全部产物的字段、读写方、`--resume` 判据与关系边类型契约 |
 | [docs/FIDELITY.md](docs/FIDELITY.md) | 还原度实测数据与机制说明 |
 | [docs/SEMANTIC_MATCHER_DESIGN.md](docs/SEMANTIC_MATCHER_DESIGN.md) | 语义匹配模块设计与取舍 |
 | [AGENTS.md](AGENTS.md) | 面向代码贡献 Agent 的仓库地图与架构约定 |
 | [tests/COVERAGE.md](tests/COVERAGE.md) | 覆盖率运行方式与当前基线快照 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（含 `3.8.2` 两轮审查修复明细） |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（含 `3.9.0` 架构升级、退出码变更说明与 `3.8.2` 审查修复明细） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 贡献流程与社区行为准则 |
 | [SECURITY.md](SECURITY.md) | 安全问题反馈渠道与策略 |
 

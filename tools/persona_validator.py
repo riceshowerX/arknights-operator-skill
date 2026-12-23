@@ -119,130 +119,192 @@ def _scored_layers(layer_results: dict[str, dict]) -> list[str]:
 # ──────────────────────────────────────────────
 
 
-def parse_persona(filepath: str) -> dict:
-    """
-    从 persona.md 中提取各层规则
+_PERSONA_LAYER_KEYS: tuple[str, ...] = (
+    "layer0",
+    "layer1",
+    "layer2",
+    "layer3",
+    "layer4",
+    "layer5",
+    "correction",
+)
 
-    返回: {
-        "layer0_rules": [...],
-        "layer2_style": {...},
-        "layer3_values": [...],
-        "layer5_taboos": [...],
-        "corrections": [...]
-    }
+# 中文自然标题别名（在剥掉前导序号后按 startswith 匹配；顺序即优先级）
+_PERSONA_HEADING_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("layer0", ("核心性格", "核心人格", "底层性格", "核心底线")),
+    ("layer1", ("身份与自我认知", "身份认知", "自我认知", "身份")),
+    ("layer2", ("表达风格", "语言风格", "说话风格")),
+    ("layer3", ("决策与判断机制", "决策与判断", "决策逻辑", "判断机制", "决策与价值观", "价值观")),
+    ("layer4", ("关系行为模式", "关系行为", "关系模式", "人际关系")),
+    ("layer5", ("边界与雷区", "边界与禁忌", "禁忌与边界", "禁忌边界", "雷区", "禁忌", "边界")),
+)
+
+
+def _classify_persona_heading(title: str) -> str | None:
+    """把 Markdown 标题文本归类到 Layer 0–5 或 Correction；未命中返回 None（表示非本规范小节）。"""
+    clean = title.replace("*", "").replace("`", "").strip()
+    # 优先匹配 Layer N（兼容 Layer0、Layer 0、Layer0：核心性格 等写法）
+    m = re.match(r"^layer\s*([0-5])(?![0-9])", clean, flags=re.IGNORECASE)
+    if m:
+        return f"layer{m.group(1)}"
+    lowered = clean.lower()
+    if "correction" in lowered or clean.startswith("纠错") or clean.startswith("修正记录"):
+        return "correction"
+    # 剥掉「一、」「1.」「1、」等人工序号后匹配中文别名前缀，避免把「附录：禁忌补充」误判为 Layer 5
+    body = re.sub(r"^(?:第?[一二三四五六七八九十]+[、.．\s]*|[0-9]+[、.．][\s]*)", "", clean)
+    for layer_key, aliases in _PERSONA_HEADING_ALIASES:
+        for alias in aliases:
+            if body.startswith(alias):
+                return layer_key
+    return None
+
+
+def _strip_rule_markup(raw: str) -> str:
+    text = raw.replace("**", "").replace("`", "").strip()
+    return text
+
+
+def _is_placeholder_rule(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return True
+    # 未替换的 {模板占位符} 或「资料不足」模板提示不应进入评分规则
+    return stripped.startswith("{") or stripped.startswith("（资料不足") or stripped.startswith("(资料不足")
+
+
+def _extract_rule_items(block_text: str) -> list[str]:
+    """提取层级正文中的规则列表；无列表项时兼容散文体（如 Layer 1 段落式身份描述）。"""
+    bullets: list[str] = []
+    for raw_line in block_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(">"):
+            continue
+        m = re.match(r"^(?:[-*•]|\d+[.、])\s+(.+)$", line)
+        if m:
+            item = _strip_rule_markup(m.group(1))
+            if not _is_placeholder_rule(item) and item not in bullets:
+                bullets.append(item)
+    if bullets:
+        return bullets
+
+    # 散文兼容：按句切分（供 Layer 1/3/4 等否定规则提取器自行筛出可测约束，非否定陈述句不会误判）
+    prose: list[str] = []
+    for raw_line in block_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(">") or set(line) <= {"-", "=", " "}:
+            continue
+        if "{" in line and "}" in line:
+            continue
+        cleaned = _strip_rule_markup(line.lstrip("> "))
+        for sent in re.split(r"[。；;\n]+", cleaned):
+            sent = sent.strip(" ，,：:（）()")
+            if len(sent) >= 4 and not _is_placeholder_rule(sent) and sent not in prose:
+                prose.append(sent)
+                if len(prose) >= 20:
+                    return prose
+    return prose
+
+
+def _split_keyword_tokens(raw: str) -> list[str]:
+    """把「佣兵、麻烦，价钱」/「"佣兵" "麻烦"」等多分隔符写法解析为干净词列表。"""
+    tokens: list[str] = []
+    for m in re.finditer(r"「([^」]+)」|“([^”]+)”|\"([^\"]+)\"|([^、，,；;\s「」“”\"·]+)", raw):
+        token = next((g for g in m.groups() if g), "").strip()
+        token = token.strip("：:（）()[]【】'‘’")
+        if token and not _is_placeholder_rule(token) and len(token) <= 12 and token not in tokens:
+            tokens.append(token)
+    return tokens
+
+
+def _parse_layer2_style(text: str) -> dict[str, Any]:
+    """从 Layer 2 文本提取口头禅、高频词、自称（兼容字段行与子小节散文）。"""
+    style: dict[str, Any] = {}
+    catch_match = re.search(r"(?:你的)?口头禅\s*[：:]\s*([^\n]+)", text)
+    if catch_match:
+        val = catch_match.group(1).strip()
+        if val and not val.startswith("{"):
+            style["catchphrases"] = val
+    if "catchphrases" not in style:
+        # 子小节标题「### 口头禅与高频词」下直接列引号短语的写法
+        quoted = re.findall(r"[「\u201c\"]([^」\u201d\"\n]{1,24})[」\u201d\"]", text)
+        if quoted:
+            style["catchphrases"] = " ".join(f"「{p}」" for p in quoted[:8])
+
+    freq_match = re.search(r"(?:你的)?高频词\s*[：:]\s*([^\n]+)", text)
+    if freq_match:
+        val = freq_match.group(1).strip()
+        words = _split_keyword_tokens(val)
+        if words:
+            style["frequent_words"] = words
+
+    self_ref_match = re.search(r"自称\s*[：:]\s*([^\n]+)", text)
+    if self_ref_match:
+        val = self_ref_match.group(1).strip()
+        if val and not val.startswith("{"):
+            style["self_reference"] = val
+    return style
+
+
+def parse_persona(filepath: str) -> dict:
+    """从 ``persona.md`` 中提取各层可校验规则（标题树解析，容错别名/层级/散文写法）。
+
+    返回键与历史版本完全兼容：
+        layer0_rules / layer1_identity / layer2_style / layer3_values /
+        layer4_relations / layer5_taboos / corrections
+
+    相比旧版六段 ``^## Layer N`` 正则的改进：
+      - 兼容 ``## 核心性格`` 等中文标题别名、``### Layer 0`` 三级标题与 ``Layer 3 · 决策`` 分隔符；
+      - 层内 ``### 子标题`` 正确归属当前层，但遇到同级/更高级的非规范标题（如 ``## 附录``）
+        立即停止，不会把附录误吞为规则或禁忌；
+      - Layer 1 等层写散文段落时也能提取有效陈述句；未替换的 ``{占位符}`` 不再混入评分。
     """
-    content = read_text_utf8(filepath)
+    content = read_text_utf8(filepath).replace("\r\n", "\n")
+    sections: dict[str, list[str]] = {key: [] for key in _PERSONA_LAYER_KEYS}
+
+    active_key: str | None = None
+    active_level = 2
+    for raw_line in content.splitlines():
+        heading = re.match(r"^(#{1,4})\s+(.+?)\s*$", raw_line)
+        if heading:
+            level = len(heading.group(1))
+            title = heading.group(2)
+            key = _classify_persona_heading(title)
+            if key is not None:
+                active_key = key
+                active_level = level
+                sections[key].append(raw_line)
+                continue
+            if active_key is not None:
+                if level <= active_level:
+                    active_key = None
+                else:
+                    # 层内子标题（如 ### 口头禅与高频词）：保留在层内供字段定位，但不会被当成规则列表
+                    sections[active_key].append(raw_line)
+            continue
+
+        if active_key is not None:
+            if raw_line.strip().startswith("```"):
+                continue
+            sections[active_key].append(raw_line)
 
     result: dict[str, Any] = {
-        "layer0_rules": [],
-        "layer1_identity": [],
-        "layer2_style": {},
-        "layer3_values": [],
-        "layer4_relations": [],
-        "layer5_taboos": [],
+        "layer0_rules": _extract_rule_items("\n".join(sections["layer0"])),
+        "layer1_identity": _extract_rule_items("\n".join(sections["layer1"])),
+        "layer2_style": _parse_layer2_style("\n".join(sections["layer2"])),
+        "layer3_values": _extract_rule_items("\n".join(sections["layer3"])),
+        "layer4_relations": _extract_rule_items("\n".join(sections["layer4"])),
+        "layer5_taboos": _extract_rule_items("\n".join(sections["layer5"])),
         "corrections": [],
     }
 
-    # 提取 Layer 0 规则（限定 ^## 行首二级标题，遇到下一个任意 ## 小节即止，避免吞入附录/补充说明）
-    content = content.replace("\r\n", "\n")
-    layer0_match = re.search(
-        r"^##\s+Layer\s*0[^\n]*\n(.*?)(?=^##\s+|\Z)",
-        content,
-        re.DOTALL | re.MULTILINE,
-    )
-    if layer0_match:
-        rules_text = layer0_match.group(1)
-        for line in rules_text.split("\n"):
+    corr_text = "\n".join(sections["correction"])
+    if corr_text.strip() and "暂无" not in corr_text:
+        for line in corr_text.splitlines():
             line = line.strip()
-            if line.startswith("-"):
-                result["layer0_rules"].append(line.lstrip("- "))
-
-    # 提取 Layer 1 身份与自我认知
-    layer1_match = re.search(
-        r"^##\s+Layer\s*1[^\n]*\n(.*?)(?=^##\s+|\Z)",
-        content,
-        re.DOTALL | re.MULTILINE,
-    )
-    if layer1_match:
-        text = layer1_match.group(1)
-        for line in text.split("\n"):
-            line = line.strip()
-            if line.startswith("-"):
-                result["layer1_identity"].append(line.lstrip("- "))
-
-    # 提取 Layer 2 表达风格
-    layer2_match = re.search(
-        r"^##\s+Layer\s*2[^\n]*\n(.*?)(?=^##\s+|\Z)",
-        content,
-        re.DOTALL | re.MULTILINE,
-    )
-    if layer2_match:
-        style_text = layer2_match.group(1)
-        # 提取口头禅
-        catchphrase_match = re.search(r"口头禅[：:](.*?)(?:\n|$)", style_text)
-        if catchphrase_match:
-            result["layer2_style"]["catchphrases"] = catchphrase_match.group(1).strip()
-        # 提取高频词
-        freq_match = re.search(r"高频词[：:](.*?)(?:\n|$)", style_text)
-        if freq_match:
-            result["layer2_style"]["frequent_words"] = [w.strip() for w in freq_match.group(1).split("、") if w.strip()]
-        # 提取自称
-        self_ref_match = re.search(r"自称[：:](.*?)(?:\n|$)", style_text)
-        if self_ref_match:
-            result["layer2_style"]["self_reference"] = self_ref_match.group(1).strip()
-
-    # 提取 Layer 3 决策与判断机制
-    layer3_match = re.search(
-        r"^##\s+Layer\s*3[^\n]*\n(.*?)(?=^##\s+|\Z)",
-        content,
-        re.DOTALL | re.MULTILINE,
-    )
-    if layer3_match:
-        text = layer3_match.group(1)
-        for line in text.split("\n"):
-            line = line.strip()
-            if line.startswith("-"):
-                result["layer3_values"].append(line.lstrip("- "))
-
-    # 提取 Layer 4 关系行为模式
-    layer4_match = re.search(
-        r"^##\s+Layer\s*4[^\n]*\n(.*?)(?=^##\s+|\Z)",
-        content,
-        re.DOTALL | re.MULTILINE,
-    )
-    if layer4_match:
-        text = layer4_match.group(1)
-        for line in text.split("\n"):
-            line = line.strip()
-            if line.startswith("-"):
-                result["layer4_relations"].append(line.lstrip("- "))
-
-    # 提取 Layer 5 禁忌（旧版只到 Correction 或 EOF 才停，导致 Layer 5 后的「## 附录」小节被误读为禁忌）
-    layer5_match = re.search(
-        r"^##\s+Layer\s*5[^\n]*\n(.*?)(?=^##\s+|\Z)",
-        content,
-        re.DOTALL | re.MULTILINE,
-    )
-    if layer5_match:
-        taboo_text = layer5_match.group(1)
-        for line in taboo_text.split("\n"):
-            line = line.strip()
-            if line.startswith("-"):
-                result["layer5_taboos"].append(line.lstrip("- "))
-
-    # 提取 Correction
-    correction_match = re.search(
-        r"^##\s+Correction[^\n]*\n(.*?)(?=^##\s+|\Z)",
-        content,
-        re.DOTALL | re.MULTILINE,
-    )
-    if correction_match:
-        corr_text = correction_match.group(1)
-        if "暂无" not in corr_text:
-            for line in corr_text.split("\n"):
-                line = line.strip()
-                if line.startswith("-") or line.startswith("###"):
-                    result["corrections"].append(line.lstrip("- #"))
+            if line.startswith("-") or line.startswith("###"):
+                item = line.lstrip("- #").strip()
+                if item and not item.startswith("{"):
+                    result["corrections"].append(item)
 
     return result
 

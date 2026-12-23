@@ -6,120 +6,86 @@
 
 ---
 
-## [Unreleased] — 全量代码审查（第二轮：逐文件）
+## [3.9.0] — 2026-12-23
 
-第一轮修完 8 个缺陷后，对 22 个工具模块逐一做了第二轮审查（边界条件 / 异常处理 /
-资源释放 / 性能 / 重复代码 / 设计逻辑）。本轮确认并修复 11 处，不引入无关重构。
-
-### Fixed — 异常处理
-- **必需输入不可用时抛裸 traceback（P1，6 个工具）**：`speech_act_analyzer` /
-  `dialogue_fingerprint` / `relationship_graph` / `temporal_slicer` /
-  `persona_validator` / `phase_inferrer` 的 `main()` 直接
-  `json.loads(read_text_utf8(path))`，路径写错或文件损坏时把
-  `FileNotFoundError` / `JSONDecodeError` 的整段 traceback 抛给用户，且退出码是 1
-  （运行期失败）而非 `tools/cli.py` 规定的 2（用法/前置错误）。新增
-  `shared_utils.InputFileError` + `load_json_required()` 与
-  `cli.load_input_json()` / `cli.require_input_file()` / `cli.fail_usage()`，
-  统一收敛为「一条可读错误 + 退出码 2 + 无 traceback」。
-- **`game_data_parser --source local` 缺文件（P2）**：抛裸 `FileNotFoundError`，
-  改为 `cli.require_input_file()`。
-- **`context_annotator.load_timeline` 降级不完整（P1）**：只捕获 `FileNotFoundError`，
-  路径不在白名单（`ValueError`）或文件不可读/是目录（`OSError`）会让整个 annotate
-  步骤在做完昂贵工作后崩掉——而 knowledge.md 按设计是**可选**输入。改为对
-  `ValueError` / `OSError` 一律告警并返回空时间线。
-- **`skill_writer.delete_skill --force` 失败无报告（P2）**：`shutil.rmtree` 中途失败
-  （Windows 文件占用 / 只读）时目录已**部分删除**，旧实现只抛 traceback。改为返回
-  结构化 `{"success": false, "partial": true, "remaining": [...]}` + 人工确认提示。
-- **`version_manager.rollback_version` 中途失败无报告（P2）**：逐个 `copy2` 中途失败
-  会让当前目录落在「新旧混血」状态而 `meta.json` 未更新。改为返回
-  `{"success": false, "partial": true, "copied": [...]}` 说明已覆盖哪些文件。
-
-### Fixed — 数据完整性
-- **`data_injector --output` 把错误文案写进输出文件（P1）**：角色目录不存在时
-  `generate_data_context` 返回一句「错误：角色目录 … 不存在」的**文本**，旧实现照样
-  写进 `--output` 并打印「已写入」——下游生成 persona/knowledge 的 Agent 会把错误
-  文案当成有效数据上下文读进去。改为先判定、前置错误时不落盘任何文件。
-  `generate_data_context()` 的返回值语义保持不变（外部调用方可能依赖）。
-
-### Fixed — 状态与并发
-- **`pipeline` 模块级模式/超时被后建的 runner 覆盖（P1）**：`_current_mode` /
-  `_current_timeout` 是模块级全局量，任何 `PipelineRunner.__init__` 都会覆盖它。
-  实测：先建 function 模式的 A、再建 subprocess 模式的 B，A 之后会按 subprocess
-  执行，且各自 `tool_timeout` 互相串味。新增 `PipelineRunner._run_tool()`，在
-  `_mode_lock` 保护下临时切换全局量、调用后恢复；`run_tool` 的公开签名
-  （4 参数、`interactive` 关键字）保持不变，既有 monkeypatch 与外部调用方不受影响。
-
-### Fixed — 契约一致性
-- **用法错误退出码 1 → 2（P2，5 处）**：`dialogue_fingerprint`（互斥 / 未指定模式）、
-  `relationship_graph`（同）、`persona_validator`（未指定模式）用 `sys.exit(1)`，
-  违反 `tools/cli.py`「用法错误 → 2，一律走 `finish()`」的规定。统一改为
-  `cli.fail_usage()`。
-
-### Fixed — 逻辑一致性 / 死代码
-- **`canon_checker` 两条路径否定词表不一致（P2）**：`check_misconceptions`（8 项）与
-  `check_generic_misconceptions`（6 项）做的是同一件事——「匹配点附近在纠正误解就
-  不报警」——却各维护一份词表。含「不等于」的文本能抑制角色误解告警却抑制不了通用
-  模式告警。统一为模块级 `_NEGATION_CUES` + `_is_negation_context()`（取较完整的
-  8 项，通用路径因此多抑制 2 个否定词——这是**有意的行为变化**，方向与两条路径的
-  既定语义一致）。
-- **`canon_checker.check_character_consistency` 空操作（P3）**：移除无效果的
-  `taboo.lower()`（返回值被丢弃，读起来像在做大小写归一化）。
-- **`dialogue_fingerprint.analyze_catchphrases` 死变量（P3）**：移除从未使用的
-  `total_chars` 累加。
+架构收敛重构版本（主题：**「单主干 · 证据驱动」**）。在保持核心评分权重与零运行时依赖不变的前提下，
+消除「根 SKILL.md 手敲命令清单」与 `pipeline.py` 两套执行大脑并存、Prompt 硬编码特蕾西娅示例导致跨角色串味、
+Persona 模板与解析器契约脱节、生成物 `SKILL.md` 不像可挂载 Skill 等结构性病灶。共 735 项测试全绿。
 
 ### Added
-- `tests/test_audit_fixes_round2.py`（51 个用例）：逐个锁定本轮修复。
-
-### Verified
-- 测试 617 → **668 passed**（2 subtests），行/分支覆盖率 **71.14%**（门禁 66%）。
-- `ruff check` / `ruff format --check` / `mypy tools/` 全绿（0 error）。
-- `python -m build` + `twine check` + `check_packaged_assets.py` 全过；
-  wheel 干净安装后 `data_dir()` / 误解库 / 新 CLI 助手均可正常导入。
-- 两个随包角色（`w` / `te-lei-xi-ya`）的 analyze / validate / write / inject
-  全链路 exit 0；`--mode function`、`--resume`、`--dry-run` 均正常。
-
----
-
-## [Unreleased] — 全量代码审查修复（第一轮）
-
-一次全量审查（结构 / 逻辑 / 构建 / 错误处理 / 安全 / 性能 / 测试 / 文档）确认并修复了
-8 个缺陷。不引入无关改动，接口与行为尽量保持不变；除下述修复外无行为变化。
-
-### Fixed
-- **活动信息模板解析越界（P0，`prts_client.fetch_activity_info`）**：起始行的 `{{` 被
-  计入两次，`depth` 从 2 起步，闭合行只减到 1，模板**永不闭合**——解析器会一路读到
-  页面末尾，把后续模板的字段当成活动信息写入（实测 `名称` 被后面的模板覆盖）。
-  改为「模板外才识别起始行 + 起始行只计一次 + 先收集字段再判闭合」，并让字段切分
-  按顶层 `|` 进行（嵌套模板内部的 `|` 不再拆字段）。- **目标角色台词被静默丢弃（P0，`story_extractor`）**：`normalize_speaker_name` 已实现
-  且有测试，却**从未接入提取链路**。`特蕾西娅(幼年)` / `魔王` 这类带括号注释或别名的
-  说话人一律 `is_target=False`，整条台词不进语料。现已在脚本格式与 wikitext 格式两条
-  提取路径都接线。
-- **内部字段泄漏进 `context.json`（P1，`context_annotator.main`）**：只 pop 了
-  `_inference_source` / `_inference_confidence`，漏掉 `_inference_scope`。随包两个档案
-  共 84 行受影响。已补齐，并清理了两个随包产物。
-- **`dialogue_fingerprint` 缺少资产自检（P1）**：它读 `emotion_lexicon.json` 却不像
-  其余 4 个消费资产的工具那样调 `cli.require_assets()`，安装态资产缺失时静默退回内建
-  词典——同一份语料在仓库态与安装态会得到两套指纹。现已补上，缺失时以退出码 2 失败。
-- **运行时资产清单与打包清单漂移（P1，`assets.REQUIRED_DATA_FILES`）**：3.8.0 新增
-  `speech_act_prototypes.json` 时只更新了打包清单与文档，运行时自检漏检，wheel 少打
-  该文件时 `--semantic` 静默降级。清单补齐到 7 项，并新增测试断言两份清单不再漂移。
-- **关系图谱 `top_relations` 置信度排序反了（P2，`relationship_graph`）**：用置信度
-  字符串直接参与排序，字典序得出 `low > medium > high`。改为按显式权重表排序。
-- **两套互相矛盾的 slug 校验（P2）**：`constants.SLUG_RE` 放行的 `w-` / `a--b` 会被
-  `shared_utils._SLUG_FORMAT_RE` 判成非法——pipeline 认可的 slug 刚写进 `context.json`
-  就被自己的 schema 校验报错。schema 侧改为复用 `SLUG_RE` 这一唯一真源（未收紧
-  `validate_slug`，因此路径遍历防护与既有行为均不变）。
-- **`version_manager` 违反 CLI 退出码契约（P2）**：用法错误走 `sys.exit(1)`，而
-  `tools/cli.py` 规定用法错误应为 2 且一律走 `finish()`。改为结构化 JSON + `cli.finish()`。
+- **证据简报编译器 `tools/agent_brief.py`**（纯本地计算、无时间戳、跨进程幂等）：
+  - 自动汇总角色基础资料卡、`data_injector` 量化约束、上轮 `persona_validation.json` / `validation.json`
+    的薄弱层与问题例句/冲突项，以及 `context.json` 中的时期时间线骨架；
+  - **分层原声台词证据库**（4.1 按对话对象 / 4.2 按话语行为 / 4.3 按场景标签）：剔除 `source="archive"`
+    档案叙述、过短/超长碎片与 `source="semantic"` 低置信标签；内部用行序号 `seq` 去重，**缺 `id` 的台词不会串号**，
+    同一句跨桶最多出现 2 次，避免 AI 只看百分比凭空虚构 Layer 2「你会怎么说」；
+  - 输出 `agent_brief.md`（含「0. 写作硬契约」与「6. 写完后的自检闭环」），支持 CLI `--stdout` / `--no-write` /
+    `--max-per-group`（`<=0` 报退出码 2）。
+- **流水线状态查询与结构化输出（`pipeline.py`）**：
+  - 新增只读函数 `collect_pipeline_status(output_dir, slug="", name="")` 与 CLI `--status`（不要求 `--name`，
+    支持 `--name` / `--slug` / `--output-dir` 定位目录；目录不存在退出码 1）；
+  - 新增 CLI `--json`：stdout 最后一行输出单行 JSON 报告（含 `status`、`overall_status`、`delivery_status`、
+    `missing_deliverables`、`validation`、`next_action` 与 `exit_code`）；
+  - 新增智能 slug 沿用 `_align_implicit_slug()`：用户未显式传 `--slug` 且输出目录已有**同中文角色名**的 slug 时，
+    自动沿用目录内 slug（解决第一次自定义 `--slug` 后、`--resume` 只传中文名被误判角色错配的问题）；
+    显式传入 slug 或角色中文名不同仍严格拦截。
+- **角色产物 `SKILL.md` 升级为「挂载即入戏」入口（`skill_writer.py`）**：
+  - 标准 frontmatter 只含 `name` / `description`（JSON 转义），正文包含「你是 X」入戏指令、资料加载顺序、
+    按作用域的冲突裁决优先级、自动提取自 `persona.md` 的 **Layer 0 / Layer 5 核心底线速览** 与对话防出戏红线；
+  - 新增 `refresh_skill_md_from_artifacts(output_dir, slug, name, force=False)` 与 `BEGIN/END SKILL BODY` 标记：
+    **标记外的用户手写段落原样保留**；无标记的自定义 `SKILL.md` 默认不覆盖（除非 `force=True`）；重复执行幂等；
+  - `run_full()` 收尾统一刷新 `agent_brief.md` 与 `SKILL.md`：即使 `--resume` 因正文已齐跳过 `write` 步骤，
+    AI 最新写入的 `persona.md` 核心规则依然会同步到 `SKILL.md`。
+- **新架构测试套件 `tests/test_architecture_v390.py`**：26 个用例覆盖简报抽样与降级、Skill 增量同步、
+  解析器容错、全离线两阶段人机交接闭环、状态机与退出码、Prompt/根 Skill 契约防腐，全部不依赖 PyYAML/pypinyin。
+- **特蕾西娅预设数据独立归档 `docs/presets/theresa.md`**：仅当目标角色确为特蕾西娅时按需读取。
 
 ### Changed
-- `tests/test_audit_fixes.py`（43 个用例）：为上述每个缺陷补回归测试。
-- `docs/ARTIFACTS.md`：资产校验描述由已废弃的「数量断言（6 JSON + 7 md）」改为
-  「逐项点名断言（7 JSON + 7 md）」，并补上运行时自检清单的一致性要求。
-- `tools/pipeline.py`：修正 `step_fetch` 中与实际行为不符的「跳过 slug 验证」注释。
+- **执行主干归一（根 `SKILL.md` 全文重写）**：从 20KB 手敲 14 条子命令的平行手册，收敛为围绕 `pipeline.py`
+  的薄编排 SOP（需求沟通 → 调 `pipeline.py` → 读 `agent_brief.md` 写正文 → `--resume --strict --json` 修订闭环）。
+  根除文档中 `--output /tmp/operator_data_out.txt` 与读取 `/tmp/operator_data.json` 拼写不一致、
+  `relationship_graph.py` 漏传 `--output`、以及 `/list-operators` 等不存在的伪斜杠命令；移除硬编码的 50 行特蕾西娅角色预设。
+- **统一冲突裁决优先级表述**（根 `SKILL.md`、Prompt 模板、生成的 `SKILL.md` 与 `correction_handler.md` 统一口径）：
+  按作用域判定——**Layer 0 与 Layer 5 本体底线最高不可破**；**Correction 对 Layer 1–4 细节与知识事实优先于对应层原文**
+  （同小节越新越优先）；涉及 Layer 0/5 本体的修改须经用户确认后直接修改本体并在 Correction 记档；`knowledge.md` 提供背景事实辅助。
+- **Prompt 模板契约对齐与去硬编码**：
+  - `persona_builder.md` 重写为**单一完整闭合**的 ```markdown 模板（修复原 Layer 0 后提前闭合代码围栏导致 Layer 1–5
+    裸露的问题）；Layer 2 开头固定「自称 / 口头禅 / 高频词」三字段行；删除 `{DATA_CONTEXT}` 手工复制占位段，
+    改为优先读取 `agent_brief.md`；明确样例仅为格式演示、不得把他人特征写入当前角色；
+  - `knowledge_builder.md`、`knowledge_analyzer.md`、`correction_handler.md` 清理「特蕾西娅专属」硬编码块与示例，
+    误区防范统一指向 `canon_checker.py` 与 `tools/_data/misconceptions.json`（**单一事实来源**，内置 M001–M004 不变）。
+- **`persona_validator.parse_persona` 重构为标题树解析**：支持 `## Layer N`、`### Layer N`、中文别名标题
+  （如「核心性格」「身份」「表达风格」「禁忌与边界」）、同级或更高级标题下的 Layer 归属与子标题归属、遇到同级/更高级
+  非 Layer 附录标题自动截断；Layer 1 支持散文段落回退提取；Layer 2 高频词支持顿号/中英文逗号/分号/空格/引号分隔；
+  自动过滤 `{...}` 未替换占位符。对外返回的 7 个键保持不变，各层权重与 `overall_score` 算法未动。
+- **样例角色 `SKILL.md` 更新**：`operators/w/SKILL.md` 用入戏模板重新生成；`operators/te-lei-xi-ya/SKILL.md`
+  正文逐字保留，frontmatter 的非标准键 `version` / `user-invocable` 收进 `metadata` 字符串值并通过官方 `quick_validate.py`。
+
+### Behavior Changes（升级前请知悉）
+- **非严格模式 `full` 缺少 AI 正文时的退出码由 `1` 改为 `0`**：因为这是人机协作流程中「正常等待 AI 撰写正文」的交接态
+  （`status="awaiting_draft"`、`meta.delivery_status="pending_ai_draft"`），不再是程序故障；`--strict` 下缺正文
+  **仍返回 `1`**，未传 `--strict` 但希望把缺正文视为失败时也可使用 `--strict`。
+  Python API `runner.run_full()` 的布尔返回语义保持不变（缺正文且未开 `allow_incomplete` 时返回 `False`）。
+- **`meta.delivery_status` 补齐三态闭环**：`pending_ai_draft`（非严格缺正文交接）→ `skeleton_only`（显式
+  `--allow-incomplete` 骨架交付）→ 正文补齐校验通过后自动更新为 `ready` 并移除 `missing_deliverables`。
+  `collect_pipeline_status` 的 `overall_status` 也会识别 `skeleton_only` 保持一致。
+- **只读 `--status` 查询不刷 slug 不一致告警**：仅当显式传 `--slug` 时才覆盖目录 slug；只给 `--name` 时优先读取目录
+  `meta.json` / `context.json` 中已落盘的 slug，避免自定义 slug 角色查询时产生「--resume 重跑 fetch」误报日志。
+
+### Unchanged（刻意保持稳定的契约）
+- Layer 0–5 权重（0.35/0.10/0.20/0.10/0.05/0.20）、扩展融合方式与 `overall_score` 算法；
+- `misconceptions.json` 内置 4 条误区（M001–M004）与 `tools/_data/`（7 项）/ `tools/_prompts/`（7 项）资产文件名清单；
+- `STEP_ARTIFACTS` 与 `--resume` 跳过判据（`validate` 永不跳过；`write` 需四个非空文件）；
+- `load_sources` / `load_text` 等公开 API 语义、`version_manager` 快照清单与回滚返回值语义、
+  零第三方运行时依赖与内置拼音表确定性 `to_slug`。
+
+### 验证基线（2026-12-23 实测）
+- `pytest tests/`：安装与未安装 `pypinyin`/`PyYAML`/`jsonschema` 两种环境均为 **735 passed, 2 subtests passed**；
+- 分支覆盖率：语句 **76.09%**（6195/8142）、分支 **65.46%**（2562/3914）、综合 **72.64%**（CI 门禁 `>=66%`），
+  新模块 `agent_brief.py` 综合覆盖率 **89.46%**；
+- `ruff check tools/ tests/ .github/scripts`、`ruff format --check`（51 个文件）、`mypy tools/`（24 个源文件）全部 0 错误。
 
 ---
-
 ## [3.8.2] — 2026-12-23
 
 两轮全量代码审查与修复汇总发布版本：第一轮修复 22 个生产/数据/测试文件中的缺陷，第二轮解除原报告列出的
@@ -178,6 +144,119 @@
 - **第一轮修复要点（随 3.8.2 一并发布）**：统一行 ID 为 `V000` 起的字符串、第 8 章归属 `chernobog`、第 9 章 `resurrected`、
   `BB-` 活动映射 `babel`、`context.schema.json` 的 `timeline` 与行 ID 对齐代码实际输出、`--strict` 严格拦截低分与缺失校验报告、
   `data_injector` / `skill_writer` / `version_manager` / `phase_inferrer` / `temporal_slicer` 等模块的边界与并发/原子写修复。
+
+---
+
+### 3.8.2 过程记录 · 第二轮逐文件审查明细
+第一轮修完 8 个缺陷后，对 22 个工具模块逐一做了第二轮审查（边界条件 / 异常处理 /
+资源释放 / 性能 / 重复代码 / 设计逻辑）。本轮确认并修复 11 处，不引入无关重构。
+
+#### Fixed — 异常处理
+- **必需输入不可用时抛裸 traceback（P1，6 个工具）**：`speech_act_analyzer` /
+  `dialogue_fingerprint` / `relationship_graph` / `temporal_slicer` /
+  `persona_validator` / `phase_inferrer` 的 `main()` 直接
+  `json.loads(read_text_utf8(path))`，路径写错或文件损坏时把
+  `FileNotFoundError` / `JSONDecodeError` 的整段 traceback 抛给用户，且退出码是 1
+  （运行期失败）而非 `tools/cli.py` 规定的 2（用法/前置错误）。新增
+  `shared_utils.InputFileError` + `load_json_required()` 与
+  `cli.load_input_json()` / `cli.require_input_file()` / `cli.fail_usage()`，
+  统一收敛为「一条可读错误 + 退出码 2 + 无 traceback」。
+- **`game_data_parser --source local` 缺文件（P2）**：抛裸 `FileNotFoundError`，
+  改为 `cli.require_input_file()`。
+- **`context_annotator.load_timeline` 降级不完整（P1）**：只捕获 `FileNotFoundError`，
+  路径不在白名单（`ValueError`）或文件不可读/是目录（`OSError`）会让整个 annotate
+  步骤在做完昂贵工作后崩掉——而 knowledge.md 按设计是**可选**输入。改为对
+  `ValueError` / `OSError` 一律告警并返回空时间线。
+- **`skill_writer.delete_skill --force` 失败无报告（P2）**：`shutil.rmtree` 中途失败
+  （Windows 文件占用 / 只读）时目录已**部分删除**，旧实现只抛 traceback。改为返回
+  结构化 `{"success": false, "partial": true, "remaining": [...]}` + 人工确认提示。
+- **`version_manager.rollback_version` 中途失败无报告（P2）**：逐个 `copy2` 中途失败
+  会让当前目录落在「新旧混血」状态而 `meta.json` 未更新。改为返回
+  `{"success": false, "partial": true, "copied": [...]}` 说明已覆盖哪些文件。
+
+#### Fixed — 数据完整性
+- **`data_injector --output` 把错误文案写进输出文件（P1）**：角色目录不存在时
+  `generate_data_context` 返回一句「错误：角色目录 … 不存在」的**文本**，旧实现照样
+  写进 `--output` 并打印「已写入」——下游生成 persona/knowledge 的 Agent 会把错误
+  文案当成有效数据上下文读进去。改为先判定、前置错误时不落盘任何文件。
+  `generate_data_context()` 的返回值语义保持不变（外部调用方可能依赖）。
+
+#### Fixed — 状态与并发
+- **`pipeline` 模块级模式/超时被后建的 runner 覆盖（P1）**：`_current_mode` /
+  `_current_timeout` 是模块级全局量，任何 `PipelineRunner.__init__` 都会覆盖它。
+  实测：先建 function 模式的 A、再建 subprocess 模式的 B，A 之后会按 subprocess
+  执行，且各自 `tool_timeout` 互相串味。新增 `PipelineRunner._run_tool()`，在
+  `_mode_lock` 保护下临时切换全局量、调用后恢复；`run_tool` 的公开签名
+  （4 参数、`interactive` 关键字）保持不变，既有 monkeypatch 与外部调用方不受影响。
+
+#### Fixed — 契约一致性
+- **用法错误退出码 1 → 2（P2，5 处）**：`dialogue_fingerprint`（互斥 / 未指定模式）、
+  `relationship_graph`（同）、`persona_validator`（未指定模式）用 `sys.exit(1)`，
+  违反 `tools/cli.py`「用法错误 → 2，一律走 `finish()`」的规定。统一改为
+  `cli.fail_usage()`。
+
+#### Fixed — 逻辑一致性 / 死代码
+- **`canon_checker` 两条路径否定词表不一致（P2）**：`check_misconceptions`（8 项）与
+  `check_generic_misconceptions`（6 项）做的是同一件事——「匹配点附近在纠正误解就
+  不报警」——却各维护一份词表。含「不等于」的文本能抑制角色误解告警却抑制不了通用
+  模式告警。统一为模块级 `_NEGATION_CUES` + `_is_negation_context()`（取较完整的
+  8 项，通用路径因此多抑制 2 个否定词——这是**有意的行为变化**，方向与两条路径的
+  既定语义一致）。
+- **`canon_checker.check_character_consistency` 空操作（P3）**：移除无效果的
+  `taboo.lower()`（返回值被丢弃，读起来像在做大小写归一化）。
+- **`dialogue_fingerprint.analyze_catchphrases` 死变量（P3）**：移除从未使用的
+  `total_chars` 累加。
+
+#### Added
+- `tests/test_audit_fixes_round2.py`（51 个用例）：逐个锁定本轮修复。
+
+#### Verified
+- 测试 617 → **668 passed**（2 subtests），行/分支覆盖率 **71.14%**（门禁 66%）。
+- `ruff check` / `ruff format --check` / `mypy tools/` 全绿（0 error）。
+- `python -m build` + `twine check` + `check_packaged_assets.py` 全过；
+  wheel 干净安装后 `data_dir()` / 误解库 / 新 CLI 助手均可正常导入。
+- 两个随包角色（`w` / `te-lei-xi-ya`）的 analyze / validate / write / inject
+  全链路 exit 0；`--mode function`、`--resume`、`--dry-run` 均正常。
+
+---
+
+
+### 3.8.2 过程记录 · 第一轮全量审查明细
+一次全量审查（结构 / 逻辑 / 构建 / 错误处理 / 安全 / 性能 / 测试 / 文档）确认并修复了
+8 个缺陷。不引入无关改动，接口与行为尽量保持不变；除下述修复外无行为变化。
+
+#### Fixed
+- **活动信息模板解析越界（P0，`prts_client.fetch_activity_info`）**：起始行的 `{{` 被
+  计入两次，`depth` 从 2 起步，闭合行只减到 1，模板**永不闭合**——解析器会一路读到
+  页面末尾，把后续模板的字段当成活动信息写入（实测 `名称` 被后面的模板覆盖）。
+  改为「模板外才识别起始行 + 起始行只计一次 + 先收集字段再判闭合」，并让字段切分
+  按顶层 `|` 进行（嵌套模板内部的 `|` 不再拆字段）。- **目标角色台词被静默丢弃（P0，`story_extractor`）**：`normalize_speaker_name` 已实现
+  且有测试，却**从未接入提取链路**。`特蕾西娅(幼年)` / `魔王` 这类带括号注释或别名的
+  说话人一律 `is_target=False`，整条台词不进语料。现已在脚本格式与 wikitext 格式两条
+  提取路径都接线。
+- **内部字段泄漏进 `context.json`（P1，`context_annotator.main`）**：只 pop 了
+  `_inference_source` / `_inference_confidence`，漏掉 `_inference_scope`。随包两个档案
+  共 84 行受影响。已补齐，并清理了两个随包产物。
+- **`dialogue_fingerprint` 缺少资产自检（P1）**：它读 `emotion_lexicon.json` 却不像
+  其余 4 个消费资产的工具那样调 `cli.require_assets()`，安装态资产缺失时静默退回内建
+  词典——同一份语料在仓库态与安装态会得到两套指纹。现已补上，缺失时以退出码 2 失败。
+- **运行时资产清单与打包清单漂移（P1，`assets.REQUIRED_DATA_FILES`）**：3.8.0 新增
+  `speech_act_prototypes.json` 时只更新了打包清单与文档，运行时自检漏检，wheel 少打
+  该文件时 `--semantic` 静默降级。清单补齐到 7 项，并新增测试断言两份清单不再漂移。
+- **关系图谱 `top_relations` 置信度排序反了（P2，`relationship_graph`）**：用置信度
+  字符串直接参与排序，字典序得出 `low > medium > high`。改为按显式权重表排序。
+- **两套互相矛盾的 slug 校验（P2）**：`constants.SLUG_RE` 放行的 `w-` / `a--b` 会被
+  `shared_utils._SLUG_FORMAT_RE` 判成非法——pipeline 认可的 slug 刚写进 `context.json`
+  就被自己的 schema 校验报错。schema 侧改为复用 `SLUG_RE` 这一唯一真源（未收紧
+  `validate_slug`，因此路径遍历防护与既有行为均不变）。
+- **`version_manager` 违反 CLI 退出码契约（P2）**：用法错误走 `sys.exit(1)`，而
+  `tools/cli.py` 规定用法错误应为 2 且一律走 `finish()`。改为结构化 JSON + `cli.finish()`。
+
+#### Changed
+- `tests/test_audit_fixes.py`（43 个用例）：为上述每个缺陷补回归测试。
+- `docs/ARTIFACTS.md`：资产校验描述由已废弃的「数量断言（6 JSON + 7 md）」改为
+  「逐项点名断言（7 JSON + 7 md）」，并补上运行时自检清单的一致性要求。
+- `tools/pipeline.py`：修正 `step_fetch` 中与实际行为不符的「跳过 slug 验证」注释。
 
 ---
 

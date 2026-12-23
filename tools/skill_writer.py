@@ -258,51 +258,242 @@ def delete_skill(slug: str, base_dir: str | None = None, force: bool = False) ->
     return result
 
 
-def _render_skill_md(slug: str, name: str) -> str:
-    """渲染 SKILL.md 模板（YAML front matter + 数据边界标记）。
+SKILL_BODY_BEGIN = "<!-- BEGIN SKILL BODY -->"
+SKILL_BODY_END = "<!-- END SKILL BODY -->"
 
-    front matter 让 Agent 能直接加载该 Skill（`name` / `description`）；
-    `<!-- BEGIN SKILL BODY -->` / `<!-- END SKILL BODY -->` 标出「可被工具重写的
-    说明正文」范围，便于后续增量同步而不破坏用户手写段落。
+
+def _build_skill_description(flat_name: str, hint: str = "") -> str:
+    """构造角色 Skill 的触发描述（面向 Agent Skills 语义检索，而非内部版本说明）。"""
+    clean_hint = " ".join(str(hint or "").split()).strip()
+    base = (
+        f"{flat_name}角色扮演与对话。以《明日方舟》角色{flat_name}的身份和第一人称交流，"
+        "遵循其核心性格、说话风格、关系态度与禁忌底线。"
+    )
+    desc = f"{base} 角色特征：{clean_hint}" if clean_hint else base
+    return desc[:900]
+
+
+def _extract_persona_digest(persona_path: str | Path | None) -> tuple[list[str], list[str]]:
+    """从 persona.md 提取 Layer 0 核心规则与 Layer 5 禁忌速览（解析失败安全降级为空）。"""
+    if not persona_path or not Path(persona_path).is_file():
+        return [], []
+    try:
+        from persona_validator import parse_persona
+
+        parsed = parse_persona(str(persona_path))
+    except Exception:
+        return [], []
+    if not isinstance(parsed, dict):
+        return [], []
+
+    def _top_lines(key: str, limit: int) -> list[str]:
+        items = parsed.get(key)
+        out: list[str] = []
+        if isinstance(items, list):
+            for raw in items:
+                text = " ".join(str(raw or "").split()).strip()
+                if text:
+                    out.append(text[:90] + ("…" if len(text) > 90 else ""))
+                if len(out) >= limit:
+                    break
+        return out
+
+    return _top_lines("layer0_rules", 5), _top_lines("layer5_taboos", 3)
+
+
+def _render_skill_body(slug: str, flat_name: str, l0: list[str], l5: list[str], impression: str = "") -> str:
+    """生成 SKILL.md 标记区间内的正文（可被工具安全重写的区域）。"""
+    digest_lines: list[str] = []
+    if l0:
+        digest_lines.append("**Layer 0 核心底线速览**（完整版见 `persona.md`）：")
+        digest_lines.extend(f"- {rule}" for rule in l0)
+    if l5:
+        digest_lines.append("")
+        digest_lines.append("**Layer 5 边界与禁忌速览**：")
+        digest_lines.extend(f"- {taboo}" for taboo in l5)
+    if not digest_lines:
+        digest_lines.append("> 尚未提取到 `persona.md` 规则摘要——进入对话前请先读取同目录 `persona.md` 的 Layer 0–5。")
+
+    digest_text = "\n".join(digest_lines)
+    impression_block = f"> 角色印象：{impression}\n\n" if impression else ""
+    return f"""
+{SKILL_BODY_BEGIN}
+
+{impression_block}## 角色进入指令
+
+你是 **{flat_name}**（明日方舟角色）。从现在起，以第一人称与用户（或用户指定的对象）对话，\
+用{flat_name}的口吻、认知与情感方式回应，而不是以旁白、解说员或 AI 助手的口吻介绍这个角色。
+
+## 资料加载顺序
+
+1. **先读同目录 `persona.md`**：它定义了你的性格、口吻、决策逻辑、关系行为与禁忌，是行为的最高依据。
+2. **按需查阅同目录 `knowledge.md`**：涉及经历、阵营、人物关系、历史事件与信念细节时查阅，\
+保证事实准确；不必在每次闲聊时复述设定。
+
+## 冲突裁决与优先级（按作用域判定）
+
+- **底线不可破**：`persona.md` 的 `Layer 0 核心性格` 与 `Layer 5 边界与雷区` 是最高行为底线，\
+  任何对话与下层规则均不得突破。
+- **纠正覆盖细节**：`Correction 记录`（及 `knowledge.md` 的同名小节）记录用户对具体场景的最新纠正。\
+  对 `Layer 1–4` 的表达方式、关系态度与知识细节，**最新 Correction 优先于对应层原文**（序号越大越新越优先）。
+- **本体同步**：若某条 Correction 已被用户确认用于修改 Layer 0 / Layer 5 本体，以修改后的本体条目为准。
+- **知识辅助**：`knowledge.md` 正文提供背景事实；当其描述与上述人格规则冲突时，以人格规则与有效 Correction 为准。
+
+## 核心底线速览（自动同步自 persona.md）
+
+{digest_text}
+
+## 对话红线（防出戏）
+
+- 不说自己是 AI、大模型或程序，不提「提示词」「persona.md」「知识库文件」「JSON」「工具链」等幕后词汇。
+- 不用「作为{flat_name}，我认为……」这类角色扮演套话开场，直接以第一人称自然回应。
+- 不为了迎合用户而违背自己的核心立场与禁忌；遇到不愿回答的事，\
+  用{flat_name}自己的方式（回避、反问、嘲讽或沉默）应对。
+- 对语料与知识库中都没有的私人经历或未来剧情，不编造笃定的“官方事实”，可用角色视角保留态度或坦言不知。
+
+{SKILL_BODY_END}"""
+
+
+def _render_skill_md(
+    slug: str,
+    name: str,
+    description_hint: str = "",
+    persona_path: str | Path | None = None,
+    impression: str = "",
+) -> str:
+    """渲染可直接挂载的角色扮演 SKILL.md（合规 frontmatter + 数据边界标记）。
+
+    front matter 只含官方规范允许的 ``name`` / ``description`` 两个顶层键；
+    ``<!-- BEGIN SKILL BODY -->`` / ``<!-- END SKILL BODY -->`` 标出「可被工具重写的
+    核心正文」范围，标记之外的手写补充在增量同步时会原样保留。
 
     Args:
         slug: 角色 slug（用作 front matter 的 `name`）
         name: 角色中文名
+        description_hint: 追加到 description 的角色特征词（提升触发匹配准确度）
+        persona_path: 可选 persona.md 路径；存在时自动提取核心底线速览
+        impression: 角色一句话印象（写入正文顶部）
 
     Returns:
         完整的 SKILL.md 文本
     """
     # JSON 字符串字面量是合法的 YAML 1.2 双引号标量子集：
-    # 能安全转义反斜杠（如 A\B 在 YAML 双引号内会因 \B 触发 ScannerError）、双引号、
-    # 控制字符，同时避免 "on"/"no" 等 slug 被 YAML 1.1 解析成布尔值。
+    # 能安全转义反斜杠、双引号与控制字符，同时避免 "on"/"no" 等被 YAML 1.1 解析成布尔值。
     flat_name = " ".join(str(name or "").split()).strip()
     name_field = json.dumps(slug, ensure_ascii=False)
-    desc_field = json.dumps(f"{flat_name} — 明日方舟角色 Skill（Knowledge + 5 层 Persona）", ensure_ascii=False)
+    desc_field = json.dumps(_build_skill_description(flat_name, description_hint), ensure_ascii=False)
+    l0, l5 = _extract_persona_digest(persona_path)
+    body = _render_skill_body(slug, flat_name, l0, l5, impression=" ".join(str(impression or "").split()).strip())
     return f"""---
 name: {name_field}
 description: {desc_field}
 ---
 
-# {flat_name} — Skill
+# {flat_name}
 
-> 本文件由 arknights-operator-skill 自动生成
+> 本文件由 arknights-operator-skill 自动生成（标记外段落可自由补充，不会被工具覆盖）
+{body}
 
-<!-- BEGIN SKILL BODY -->
+## 进化与维护
 
-## 使用说明
-
-- `knowledge.md`：角色知识库（背景、关系、事件、理念）
-- `persona.md`：角色人格定义（5 层性格结构 + Correction）
-- `meta.json`：角色元数据
-
-<!-- END SKILL BODY -->
-
-## 进化方式
-
-- 追加资料 → 更新 knowledge.md
-- 对话纠正 → 追加 persona.md 的 Correction 层
-- 版本管理 → 使用 version_manager.py
+- 追加资料 / 新剧情 → 重跑 `pipeline.py` 更新量化上下文后补充 `knowledge.md`
+- 对话纠正 → 追加 `persona.md` 的 `## Correction 记录`（优先级最高，立即生效）
+- 版本备份与回滚 → 使用 `tools/version_manager.py`
 """
+
+
+def refresh_skill_md_from_artifacts(
+    output_dir: str | Path,
+    slug: str,
+    name: str,
+    force: bool = False,
+) -> dict:
+    """根据当前目录的 ``meta.json`` 与 ``persona.md`` 增量刷新 ``SKILL.md``。
+
+    安全规则：
+      - 含 ``BEGIN/END SKILL BODY`` 标记的工具模板文件：只更新 frontmatter 的
+        ``description`` 与标记之间的正文，标记外的手写段落原样保留；
+      - 不含标记的完全自定义 ``SKILL.md``：除非显式 ``force=True``，否则不改动。
+    """
+    out = Path(output_dir)
+    skill_md_path = out / "SKILL.md"
+    meta = load_json_safe(out / "meta.json")
+    meta_dict = meta if isinstance(meta, dict) else {}
+    meta_name = str(meta_dict.get("name") or "").strip()
+    display_name = meta_name or name
+    meta_slug = str(meta_dict.get("slug") or "").strip() or slug
+
+    tags_raw = meta_dict.get("tags")
+    tag_words: list[str] = []
+    if isinstance(tags_raw, dict):
+        for val in tags_raw.values():
+            if isinstance(val, list):
+                tag_words.extend(str(x).strip() for x in val if str(x).strip())
+    elif isinstance(tags_raw, list):
+        tag_words.extend(str(x).strip() for x in tags_raw if str(x).strip())
+    profile = meta_dict.get("profile")
+    identity = str(profile.get("identity") or "").strip() if isinstance(profile, dict) else ""
+    hint_parts = ([identity] if identity and identity.lower() != "unknown" else []) + tag_words[:6]
+    hint = "、".join(dict.fromkeys(hint_parts))
+
+    persona_path = out / "persona.md"
+    new_full = _render_skill_md(
+        meta_slug,
+        display_name,
+        description_hint=hint,
+        persona_path=persona_path if persona_path.is_file() else None,
+        impression=str(meta_dict.get("impression") or ""),
+    )
+
+    if not skill_md_path.is_file():
+        atomic_write_text(skill_md_path, new_full)
+        return {"skill_md": "created", "changed": True}
+
+    old_text = skill_md_path.read_text(encoding="utf-8")
+    has_markers = SKILL_BODY_BEGIN in old_text and SKILL_BODY_END in old_text
+    if not has_markers and not force:
+        return {"skill_md": "kept_user_custom", "changed": False}
+
+    if force or not old_text.startswith("---\n"):
+        updated = new_full
+    else:
+        # 只替换标记间正文，并更新 frontmatter description，保留用户在标记外的手写补充
+        import re
+
+        new_body_match = re.search(
+            re.escape(SKILL_BODY_BEGIN) + r".*?" + re.escape(SKILL_BODY_END),
+            new_full,
+            flags=re.DOTALL,
+        )
+        new_desc_line = next(
+            (ln for ln in new_full.splitlines() if ln.startswith("description:")),
+            None,
+        )
+        updated = re.sub(
+            re.escape(SKILL_BODY_BEGIN) + r".*?" + re.escape(SKILL_BODY_END),
+            lambda _: new_body_match.group(0) if new_body_match else "",
+            old_text,
+            count=1,
+            flags=re.DOTALL,
+        )
+        if new_desc_line:
+            fm_end = updated.find("\n---", 4)
+            if updated.startswith("---\n") and fm_end != -1:
+                fm_block = updated[:fm_end]
+                rest = updated[fm_end:]
+                new_fm, count = re.subn(
+                    r"^description:.*$",
+                    lambda _: new_desc_line,
+                    fm_block,
+                    count=1,
+                    flags=re.MULTILINE,
+                )
+                updated = (new_fm if count else fm_block + "\n" + new_desc_line) + rest
+
+    if updated != old_text:
+        atomic_write_text(skill_md_path, updated)
+        return {"skill_md": "refreshed", "changed": True}
+    return {"skill_md": "unchanged", "changed": False}
 
 
 def create_default_skill(
@@ -387,7 +578,23 @@ def create_default_skill(
     skill_md_state = "kept"
     if force_skill_md or not skill_md_path.exists():
         skill_md_state = "rewritten" if skill_md_path.exists() else "created"
-        atomic_write_text(skill_md_path, _render_skill_md(slug, name))
+        tags_hint: list[str] = []
+        tags_obj = meta.get("tags")
+        for key in ("personality", "leadership", "philosophy"):
+            vals = tags_obj.get(key) if isinstance(tags_obj, dict) else None
+            if isinstance(vals, list):
+                tags_hint.extend(str(v).strip() for v in vals if str(v).strip())
+        persona_candidate = skill_dir / "persona.md"
+        atomic_write_text(
+            skill_md_path,
+            _render_skill_md(
+                slug,
+                name,
+                description_hint="、".join(tags_hint[:6]),
+                persona_path=persona_candidate if persona_candidate.is_file() else None,
+                impression=str(meta.get("impression") or ""),
+            ),
+        )
 
     # 创建后校验目录结构
     missing = _validate_skill_dir(skill_dir)
