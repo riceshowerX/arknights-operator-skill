@@ -13,7 +13,7 @@
   <a href="https://github.com/riceshowerX/arknights-operator-skill/releases"><img src="https://img.shields.io/github/v/release/riceshowerX/arknights-operator-skill?display_name=tag&label=release&color=2563EB" alt="Release"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-2563EB.svg" alt="Python"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-0-0F172A.svg" alt="Zero runtime dependencies"></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/tests-735%20passed-059669.svg" alt="Tests"></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/tests-810%20passed-059669.svg" alt="Tests"></a>
   <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-72.64%25%20(gate%20%E2%89%A566%25)-059669.svg" alt="Coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0F172A.svg" alt="License"></a>
 </p>
@@ -235,7 +235,7 @@ python3 tools/pipeline.py --help
 ```
 
 安装方式 A / B 后会获得命令行入口 **`arknights-distill`**（等价于 `python3 tools/pipeline.py`）。
-若要从 Release 页面下载 wheel 安装，直接 `pip install arknights_operator_skill-3.9.0-py3-none-any.whl` 即可。
+若要从 Release 页面下载 wheel 安装，直接 `pip install arknights_operator_skill-3.9.1-py3-none-any.whl` 即可。
 
 ### 2. 30 秒离线体验（不联网、不写仓库目录）
 
@@ -462,7 +462,7 @@ python3 tools/version_manager.py --action list --slug w                      # �
 │   └── *.py                  # 抓取、标注、分析、校验、注入、版本管理各模块
 ├── operators/                # 自带示例角色产物（w、te-lei-xi-ya，均可直接挂载），也是默认输出目录
 ├── docs/                     # 产物契约、还原度实测、presets/（角色专属预设按需读取）与图标素材
-├── tests/                    # 全量测试（当前 735 项用例通过）与覆盖率说明
+├── tests/                    # 全量测试（当前 810 项用例通过）与覆盖率说明
 └── .github/                  # CI、Release 工作流与打包资产逐项校验脚本
 ```
 
@@ -470,16 +470,16 @@ python3 tools/version_manager.py --action list --slug w                      # �
 
 ## 工程质量与测试
 
-### 当前实测基线（v3.9.0，2026-12-23 实测）
+### 当前实测基线（v3.9.1，2026-12-23 实测）
 
 | 检查项 | 工具 / 命令 | 结果 |
 |---|---|---|
-| 全量测试（纯标准库环境，不装 `pypinyin` / `PyYAML` / `jsonschema`） | `pytest tests/` | **735 passed, 2 subtests passed** |
-| 全量测试（安装 `pypinyin` / `PyYAML` / `jsonschema` 环境） | `pytest tests/` | **735 passed, 2 subtests passed**（两种环境结果一致） |
-| 覆盖率（分支覆盖开启） | `--cov=tools --cov-branch` | **72.64%**（语句 6195/8142 = 76.09%，分支 2562/3914 = 65.46%），CI 门禁 **`--cov-fail-under=66`**（余量 6.64 个百分点） |
-| 新模块 `agent_brief.py` 覆盖率 | 同上 | 综合 **89.46%**（含分层抽样、降级与 CLI 分支） |
-| Lint 与格式 | `ruff check` + `ruff format --check` | 0 错误，51 个文件格式全部合规 |
-| 静态类型 | `mypy tools/` | 0 错误（24 个源文件） |
+| 全量测试（纯标准库环境，不装 `pypinyin` / `PyYAML` / `jsonschema`） | `pytest tests/` | **810 passed, 2 subtests passed** |
+| 全量测试（安装 `pypinyin` / `PyYAML` / `jsonschema` 环境） | `pytest tests/` | **810 passed, 2 subtests passed**（两种环境结果一致） |
+| 覆盖率（分支覆盖开启） | `--cov=tools --cov-branch` | **74.73%**（语句 6730/8628 = 78.00%，分支 2839/4176 = 67.98%），CI 门禁 **`--cov-fail-under=66`**（余量 8.73 个百分点） |
+| 证据简报 `agent_brief.py` 覆盖率 | 同上 | 综合 **89.67%**（含分层抽样、降级与 CLI 分支） |
+| Lint 与格式 | `ruff check` + `ruff format --check` | 0 错误，52 个文件格式全部合规（含 `tools/`、`tests/`、`.github/scripts`） |
+| 静态类型 | `mypy tools/`（含 `check_untyped_defs = true`） | 0 错误（24 个源文件） |
 | JSON Schema（Draft 2020-12） | 自带两份 `context.json` 对照 `context.schema.json` | 均 0 错误 |
 | Skill frontmatter | 官方 `quick_validate.py` | `Skill is valid!` |
 | 打包与安装 | `python -m build`、`twine check`、`check_packaged_assets.py dist`、wheel 隔离安装 | 7 个 JSON + 7 个 Prompt 全部在包内，安装态运行自检通过 |
@@ -541,7 +541,7 @@ pytest --cov=tools --cov-branch --cov-fail-under=66
 | [docs/SEMANTIC_MATCHER_DESIGN.md](docs/SEMANTIC_MATCHER_DESIGN.md) | 语义匹配模块设计与取舍 |
 | [AGENTS.md](AGENTS.md) | 面向代码贡献 Agent 的仓库地图与架构约定 |
 | [tests/COVERAGE.md](tests/COVERAGE.md) | 覆盖率运行方式与当前基线快照 |
-| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（含 `3.9.0` 架构升级、退出码变更说明与 `3.8.2` 审查修复明细） |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录（含 `3.9.1` 独立终审修复、`3.9.0` 架构升级与 `3.8.2` 审查修复明细） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 贡献流程与社区行为准则 |
 | [SECURITY.md](SECURITY.md) | 安全问题反馈渠道与策略 |
 

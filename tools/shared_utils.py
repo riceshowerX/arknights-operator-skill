@@ -45,14 +45,24 @@ def validate_slug(slug: str) -> str:
         验证通过的 slug
 
     Raises:
-        ValueError: slug 格式不合法
+        ValueError: slug 格式不合法（含非字符串类型或操作系统保留设备名）
     """
+    if not isinstance(slug, str):
+        raise ValueError(f"非法 slug: 类型必须为字符串，实际为 {type(slug).__name__}")
     slug = slug.strip()
     if not SLUG_RE.fullmatch(slug):
         raise ValueError(
             f"非法 slug: '{slug}'。slug 只能包含小写字母、数字和连字符，且不能以连字符开头。示例: te-lei-xi-ya"
         )
+    if slug.lower() in _WINDOWS_RESERVED_SLUGS:
+        raise ValueError(f"非法 slug: '{slug}' 是 Windows 系统保留设备名，不能作为目录名。")
     return slug
+
+
+#: Windows 保留设备名（跨平台一律拦截，避免 Windows 用户/CI 建目录时报 WinError）
+_WINDOWS_RESERVED_SLUGS = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+)
 
 
 # ──────────────────────────────────────────────
@@ -123,6 +133,10 @@ def split_sentences(text: str, keep: str = "") -> list[str]:
     Returns:
         句子列表（已 strip，且过滤空串）
     """
+    if text is None:
+        return []
+    if not isinstance(text, str):
+        text = str(text)
     if keep:
         pattern = _KEEP_SPLIT_CACHE.get(keep)
         if pattern is None:
@@ -172,6 +186,20 @@ def setup_logging(name: str = "arknights-operator-skill", level: int = logging.I
 # ──────────────────────────────────────────────
 
 
+#: JSON 解析转义序列可能产生的孤立 UTF-16 代理项（正常 BMP 汉字 / UCS4 emoji 不在此范围）
+_LONE_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
+
+def _escape_lone_surrogates(text: str) -> str:
+    """将孤立代理项字符转义为字面 ``\\uXXXX``，避免 UTF-8 写文件抛 UnicodeEncodeError。
+
+    JSON 文件经 ``json.loads`` 读回时字面 ``\\uXXXX`` 会还原为原码点，JSON 合法性不受影响。
+    """
+    if not isinstance(text, str):
+        text = str(text)
+    return _LONE_SURROGATE_RE.sub(lambda m: f"\\u{ord(m.group(0)):04x}", text)
+
+
 def atomic_write_json(filepath: str | Path, data: Any, indent: int = 2) -> None:
     """原子写入 JSON 文件
 
@@ -194,7 +222,8 @@ def atomic_write_json(filepath: str | Path, data: Any, indent: int = 2) -> None:
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            json.dump(data, f, ensure_ascii=False, indent=indent)
+            payload = _escape_lone_surrogates(json.dumps(data, ensure_ascii=False, indent=indent))
+            f.write(payload)
             f.write("\n")
         mode = stat.S_IMODE(filepath.stat().st_mode) if filepath.exists() else 0o644
         os.chmod(tmp_path, mode)
@@ -225,8 +254,9 @@ def atomic_write_text(filepath: str | Path, text: str) -> None:
         suffix=".tmp",
     )
     try:
+        safe_text = _escape_lone_surrogates(text)
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
+            f.write(safe_text)
         mode = stat.S_IMODE(filepath.stat().st_mode) if filepath.exists() else 0o644
         os.chmod(tmp_path, mode)
         os.replace(tmp_path, filepath)
@@ -396,6 +426,9 @@ def analyze_regex_safety(pattern: str) -> list[str]:
         风险描述列表，空列表表示安全。
         单一来源实现，供 safe_compile_regex / canon_checker 共用。
     """
+    if not isinstance(pattern, str) or not pattern.strip():
+        return ["正则表达式为空或不是字符串"]
+
     risks: list[str] = []
 
     # 1. 长度检查
@@ -633,6 +666,9 @@ def safe_compile_regex(pattern: str, max_length: int = 500) -> re.Pattern | None
     Returns:
         编译后的正则对象，不安全或编译失败时返回 None
     """
+    if not isinstance(pattern, str) or not pattern:
+        logger.warning("正则表达式为空或类型非法，拒绝编译")
+        return None
     # 兼容旧 max_length 参数：若调用方传入更严格的限制则优先采用
     effective_max = min(max_length, _MAX_PATTERN_LENGTH) if max_length else _MAX_PATTERN_LENGTH
     if len(pattern) > effective_max:

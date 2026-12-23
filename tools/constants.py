@@ -350,7 +350,7 @@ WIKITEXT_DIALOGUE_RE: re.Pattern[str] = re.compile(
 # [Decision(options=...)]、[Dialog]、[Character(...)]，大小写不敏感首字母均可）以及场景标题，
 # 避免旁白/指令被吞进上一句台词；同时允许遇到下一个 [name=" 时截断。
 SCRIPT_DIALOGUE_RE: re.Pattern[str] = re.compile(
-    r'\[name="([^"]+)"\]([\s\S]*?)(?=\[name=|\[/?[A-Za-z][A-Za-z0-9_]*(?:\(|\])|\n={2,}|\n\s*\}\}|\n\s*\{\{|\Z)',
+    r'\[name="([^"]*)"\]([\s\S]*?)(?=\[name=|\[/?[A-Za-z][A-Za-z0-9_]*(?:\(|\])|\n={2,}|\n\s*\}\}|\n\s*\{\{|\Z)',
     re.DOTALL,
 )
 

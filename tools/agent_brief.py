@@ -24,6 +24,7 @@ CLI：
 from __future__ import annotations
 
 import argparse
+import math
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -77,7 +78,9 @@ def _as_list(value: Any) -> list[Any]:
 
 
 def _clean_text(value: Any, limit: int = 0) -> str:
-    text = " ".join(str(value or "").split()).strip()
+    # 注意不能用 `value or ""`：数值 0 或 False 是合法值，不应被吞成空串
+    raw = value if value is not None else ""
+    text = " ".join(str(raw).split()).strip()
     if limit and len(text) > limit:
         return text[: limit - 1] + "…"
     return text
@@ -163,8 +166,11 @@ def select_voice_samples(lines: list[Any], max_per_group: int = 4) -> dict[str, 
 
     同一句台词在整份抽样中最多出现 2 次，避免通篇重复。
     """
-    max_per_group = max(1, int(max_per_group))
-    pool = [line for line in lines if _is_valid_sample(line)]
+    try:
+        max_per_group = max(1, int(max_per_group))
+    except (TypeError, ValueError):
+        max_per_group = 4
+    pool = [line for line in _as_list(lines) if _is_valid_sample(line)]
     # 以对象引用→原始序号映射做唯一键：既避免缺 id 行互相串号，又用整数序号做平局裁决，
     # 保证跨进程、跨运行结果顺序完全确定（不依赖内存地址大小排序）。
     scored: list[tuple[float, int, dict[str, Any]]] = []
@@ -199,6 +205,8 @@ def select_voice_samples(lines: list[Any], max_per_group: int = 4) -> dict[str, 
                 conf = float(act.get("confidence", 0.0) or 0.0)
             except (TypeError, ValueError):
                 conf = 0.0
+            if not math.isfinite(conf):  # JSON 允许解析出 NaN/Infinity，需防 NaN 污染排序
+                conf = 0.0
             key = (act_type, seq)
             if key not in act_best_conf or conf > act_best_conf[key]:
                 act_best_conf[key] = conf
@@ -232,7 +240,7 @@ def select_voice_samples(lines: list[Any], max_per_group: int = 4) -> dict[str, 
             if act_conf is not None:
                 act_cands.append((score + min(max(act_conf, 0.0), 1.0) * 2.0, seq, line))
         act_cands.sort(key=lambda item: (-item[0], item[1]))
-        picked = _pick(act_cands, max(2, max_per_group - 1))
+        picked = _pick(act_cands, max_per_group)
         if picked:
             label = ACT_TYPE_LABELS.get(act_type) or act_labels.get(act_type, act_type)
             by_speech_act.append((f"{label}（{act_type}）典型语气", picked))
@@ -242,7 +250,7 @@ def select_voice_samples(lines: list[Any], max_per_group: int = 4) -> dict[str, 
         cands = [
             item for item in scored if str(_line_context(item[2]).get("situation_type") or "").strip() == situation
         ]
-        picked = _pick(cands, min(3, max_per_group))
+        picked = _pick(cands, max_per_group)
         if picked:
             by_situation.append((f"场景类型 {situation}", picked))
 
@@ -437,8 +445,9 @@ def _format_contract(name: str, missing: list[str]) -> list[str]:
         "`- 口头禅：「...」、「...」`、`- 高频词：词1、词2、词3`，然后再展开 `### 说话方式` 与 `### 你会怎么说` 示例。",
         "3. **证据优先，禁止编造**：Layer 2 示例台词请模仿第 4 节原声证据库的句式、停顿与情绪色彩进行场景化创作，"
         "不要把「省略号频率 17.4%」这类统计词直接写进角色嘴里；关键经历、阵营与人物关系必须与客观资料及原声语境一致。",
-        "4. **防串味红线**：不得代入模板或样例中其他角色的经历、口癖、组织关系与台词（例如蒸馏非特蕾西娅角色时，"
-        "严禁套用特蕾西娅的慈悲口吻或巴别塔经历）；不确定的非核心细节宁可留白，也不要虚构重要剧情事实。",
+        "4. **防串味红线**：不得代入模板、预设文档或样例中其他角色的专属经历、口癖、称谓习惯与组织履历；"
+        "但本角色自身真实参与过的历史事件、所属组织与共同关系人物属于客观事实，必须如实保留，不得因防串味而回避。"
+        "不确定的非核心细节宁可留白，也不要虚构重要剧情事实。",
         "5. **时期特异性**：若第 2 节指出某条性格规则只在特定时期成立（或跨时期冲突），请在对应规则末尾标注"
         "适用时期（如「（巴别塔时期）」「（上岛后）」），不要强行抹平角色的成长变化。",
         "6. **详细模板与示例格式**：可参考 `tools/_prompts/knowledge_builder.md` 与 `tools/_prompts/persona_builder.md`"
@@ -532,13 +541,20 @@ def format_brief_markdown(output_dir: str | Path, slug: str = "", max_per_group:
     if timeline_rows:
         parts += ["## 5. 时期时间线骨架", ""] + timeline_rows + [""]
 
+    safe_name = str(name).replace('"', "").replace("\n", " ").replace("\r", " ")
+    safe_slug = (
+        "".join(ch for ch in str(resolved_slug).lower() if ch in "abcdefghijklmnopqrstuvwxyz0123456789-") or "operator"
+    )
     parts += [
         "## 6. 写完后的自检闭环",
         "",
         "保存 `knowledge.md` 与 `persona.md` 后，运行以下命令重算校验并刷新 `SKILL.md` 核心摘要与本简报：",
         "",
         "```bash",
-        f'python3 tools/pipeline.py --name "{name}" --output-dir "{out}" --resume --strict --json',
+        (
+            f'python3 tools/pipeline.py --name "{safe_name}" --slug "{safe_slug}" '
+            f'--output-dir "{out}" --resume --strict --json'
+        ),
         "```",
         "",
         "- 若退出码非 0：读取 `persona_validation.json` / `validation.json` 或重看上方「第 2 节」更新后的反馈，"

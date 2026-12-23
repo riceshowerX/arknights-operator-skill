@@ -90,6 +90,10 @@ _TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[a-zA-Z]+|\d+")
 
 def _tokenize(text: str) -> list[str]:
     """简易分词：单字 + 英文单词 + 数字"""
+    if text is None:
+        return []
+    if not isinstance(text, str):
+        text = str(text)
     return _TOKEN_RE.findall(text.lower())
 
 
@@ -207,11 +211,25 @@ class SemanticMatcher:
         """
         if not self._fitted:
             raise RuntimeError("需先调用 fit() 训练")
+        try:
+            if isinstance(top_k, bool):
+                raise ValueError
+            top_k = int(top_k)
+        except (TypeError, ValueError):
+            raise ValueError("top_k 必须是非负整数") from None
         if top_k < 0:
             raise ValueError("top_k 不能为负数")
         if top_k == 0:
             return []
-        scores = [(doc, self.backend.similarity(query, doc)) for doc in self._corpus]
+        scores: list[tuple[str, float]] = []
+        for doc in self._corpus:
+            raw_s = self.backend.similarity(query, doc)
+            s = (
+                float(raw_s)
+                if isinstance(raw_s, (int, float)) and raw_s == raw_s and abs(raw_s) != float("inf")
+                else 0.0
+            )
+            scores.append((doc, s))
         scores.sort(key=lambda x: x[1], reverse=True)
         return scores[:top_k]
 

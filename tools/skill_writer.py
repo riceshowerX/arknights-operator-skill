@@ -17,6 +17,7 @@ meta.json 写入策略（P0-3 修复）：
 
 import json
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -28,7 +29,7 @@ if str(_TOOLS_DIR) not in sys.path:
 
 import assets
 import cli
-from shared_utils import atomic_write_json, atomic_write_text, load_json_safe, validate_slug
+from shared_utils import atomic_write_json, atomic_write_text, load_json_safe, read_text_utf8, validate_slug
 
 # ──────────────────────────────────────────────
 # meta.json 字段分区（见模块 docstring）
@@ -402,6 +403,33 @@ description: {desc_field}
 """
 
 
+def _replace_frontmatter_description(fm_block: str, new_desc_line: str) -> str:
+    """在 frontmatter 文本块（不含闭合 ``---`` 行）中替换整个 ``description`` 键。
+
+    正确处理多行 YAML 块标量（如 ``description: >-`` 后带缩进续行）：
+    整块替换为单行 JSON 双引号字符串，避免只换首行残留孤儿缩进行破坏 YAML。
+    """
+    out_lines: list[str] = []
+    replaced = False
+    skip_continuation = False
+    for ln in fm_block.split("\n"):
+        if skip_continuation:
+            if not ln.strip() or ln[:1] in (" ", "\t"):
+                continue
+            skip_continuation = False
+        if re.match(r"^description\s*:", ln):
+            out_lines.append(new_desc_line)
+            replaced = True
+            skip_continuation = True
+            continue
+        out_lines.append(ln)
+    if not replaced:
+        while out_lines and not out_lines[-1].strip():
+            out_lines.pop()
+        out_lines.append(new_desc_line)
+    return "\n".join(out_lines)
+
+
 def refresh_skill_md_from_artifacts(
     output_dir: str | Path,
     slug: str,
@@ -449,46 +477,52 @@ def refresh_skill_md_from_artifacts(
         atomic_write_text(skill_md_path, new_full)
         return {"skill_md": "created", "changed": True}
 
-    old_text = skill_md_path.read_text(encoding="utf-8")
-    has_markers = SKILL_BODY_BEGIN in old_text and SKILL_BODY_END in old_text
-    if not has_markers and not force:
-        return {"skill_md": "kept_user_custom", "changed": False}
+    # 使用 read_text_utf8 剥离 UTF-8 BOM（Windows 记事本默认带 BOM）并统一 LF，
+    # 避免 BOM 导致 startswith("---\n") 判断失败而全量覆盖用户标记外的手写内容。
+    old_text = read_text_utf8(skill_md_path).replace("\r\n", "\n").replace("\r", "\n")
 
-    if force or not old_text.startswith("---\n"):
+    if force:
         updated = new_full
     else:
-        # 只替换标记间正文，并更新 frontmatter description，保留用户在标记外的手写补充
-        import re
+        begin_cnt = old_text.count(SKILL_BODY_BEGIN)
+        end_cnt = old_text.count(SKILL_BODY_END)
+        if begin_cnt == 0 and end_cnt == 0:
+            return {"skill_md": "kept_user_custom", "changed": False}
+        # 标记残缺、多对或顺序颠倒时，绝不盲目正则替换（可能把夹在标记内的手写段落一起吞掉）
+        if begin_cnt != 1 or end_cnt != 1 or old_text.index(SKILL_BODY_BEGIN) > old_text.index(SKILL_BODY_END):
+            return {
+                "skill_md": "kept_user_custom",
+                "changed": False,
+                "reason": (
+                    "SKILL_BODY 标记残缺、重复或顺序颠倒，为保护标记外手写内容已跳过自动刷新（可确认后用 --force 重建）"
+                ),
+            }
 
+        # 始终只替换标记内正文（保留 old_text 前后缀），即使 frontmatter 残缺也绝不丢标记外手写段落
         new_body_match = re.search(
             re.escape(SKILL_BODY_BEGIN) + r".*?" + re.escape(SKILL_BODY_END),
             new_full,
             flags=re.DOTALL,
         )
+        body_replacement = new_body_match.group(0) if new_body_match else ""
+        updated = (
+            old_text[: old_text.index(SKILL_BODY_BEGIN)]
+            + body_replacement
+            + old_text[old_text.index(SKILL_BODY_END) + len(SKILL_BODY_END) :]
+        )
+
         new_desc_line = next(
             (ln for ln in new_full.splitlines() if ln.startswith("description:")),
             None,
         )
-        updated = re.sub(
-            re.escape(SKILL_BODY_BEGIN) + r".*?" + re.escape(SKILL_BODY_END),
-            lambda _: new_body_match.group(0) if new_body_match else "",
-            old_text,
-            count=1,
-            flags=re.DOTALL,
-        )
-        if new_desc_line:
-            fm_end = updated.find("\n---", 4)
-            if updated.startswith("---\n") and fm_end != -1:
+        if new_desc_line and updated.startswith("---\n"):
+            # 闭合标记必须独占一行（避免把正文的 --- 或值里的 ---- 误判为 frontmatter 结束）
+            fm_close_m = re.search(r"\n---[ \t]*(?=\n|$)", updated[4:])
+            if fm_close_m:
+                fm_end = 4 + fm_close_m.start()
                 fm_block = updated[:fm_end]
                 rest = updated[fm_end:]
-                new_fm, count = re.subn(
-                    r"^description:.*$",
-                    lambda _: new_desc_line,
-                    fm_block,
-                    count=1,
-                    flags=re.MULTILINE,
-                )
-                updated = (new_fm if count else fm_block + "\n" + new_desc_line) + rest
+                updated = _replace_frontmatter_description(fm_block, new_desc_line) + rest
 
     if updated != old_text:
         atomic_write_text(skill_md_path, updated)

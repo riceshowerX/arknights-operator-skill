@@ -17,6 +17,7 @@ import argparse
 import csv
 import io
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -140,22 +141,28 @@ _PERSONA_HEADING_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
-def _classify_persona_heading(title: str) -> str | None:
-    """把 Markdown 标题文本归类到 Layer 0–5 或 Correction；未命中返回 None（表示非本规范小节）。"""
+def _classify_persona_heading(title: str, level: int = 2) -> str | None:
+    """把 Markdown 标题文本归类到 Layer 0–5 或 Correction；未命中返回 None（表示非本规范小节）。
+
+    显式 ``Layer N`` 在任意 ``#{1,4}`` 标题层级都信任（兼容 ``### Layer 0``）；
+    中文自然别名与纠错区仅在 ``level <= 2`` 时切换主分区，避免 Layer 4 下的
+    ``### 身份差异``、``### 边界感`` 等三级子标题因别名前缀误判而串层。
+    """
     clean = title.replace("*", "").replace("`", "").strip()
-    # 优先匹配 Layer N（兼容 Layer0、Layer 0、Layer0：核心性格 等写法）
-    m = re.match(r"^layer\s*([0-5])(?![0-9])", clean, flags=re.IGNORECASE)
+    # 剥掉「一、」「1.」「1、」等人工序号后优先匹配行首 Layer N（避免误吞「附录：Layer 1 说明」）
+    body = re.sub(r"^(?:第?[一二三四五六七八九十]+[、.．\s]*|[0-9]+[、.．][\s]*)", "", clean)
+    m = re.match(r"^layer\s*([0-5])(?![0-9])", body, flags=re.IGNORECASE)
     if m:
         return f"layer{m.group(1)}"
-    lowered = clean.lower()
-    if "correction" in lowered or clean.startswith("纠错") or clean.startswith("修正记录"):
-        return "correction"
-    # 剥掉「一、」「1.」「1、」等人工序号后匹配中文别名前缀，避免把「附录：禁忌补充」误判为 Layer 5
-    body = re.sub(r"^(?:第?[一二三四五六七八九十]+[、.．\s]*|[0-9]+[、.．][\s]*)", "", clean)
-    for layer_key, aliases in _PERSONA_HEADING_ALIASES:
-        for alias in aliases:
-            if body.startswith(alias):
-                return layer_key
+    if level <= 2:
+        lowered = clean.lower()
+        if re.search(r"\bcorrections?\b", lowered) or clean.startswith("纠错") or clean.startswith("修正记录"):
+            return "correction"
+        # 剥掉序号后匹配中文别名前缀，避免把「附录：禁忌补充」误判为 Layer 5
+        for layer_key, aliases in _PERSONA_HEADING_ALIASES:
+            for alias in aliases:
+                if body.startswith(alias):
+                    return layer_key
     return None
 
 
@@ -179,7 +186,7 @@ def _extract_rule_items(block_text: str) -> list[str]:
         line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith(">"):
             continue
-        m = re.match(r"^(?:[-*•]|\d+[.、])\s+(.+)$", line)
+        m = re.match(r"^(?:[-*•]\s+|\d+[.、]\s*)(.+)$", line)
         if m:
             item = _strip_rule_markup(m.group(1))
             if not _is_placeholder_rule(item) and item not in bullets:
@@ -263,12 +270,33 @@ def parse_persona(filepath: str) -> dict:
 
     active_key: str | None = None
     active_level = 2
+    fence_char = ""
+    fence_len = 0
     for raw_line in content.splitlines():
+        stripped = raw_line.strip()
+        fence_m = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+        if fence_char:
+            # 围栏内部：无论出现 ```、`# 注释` 还是 `## Layer X` 示例，一律视为代码块内容不解析
+            if (
+                fence_m
+                and fence_m.group(1)[0] == fence_char
+                and len(fence_m.group(1)) >= fence_len
+                and not fence_m.group(2).strip()
+            ):
+                fence_char = ""
+                fence_len = 0
+            continue
+        if fence_m and not (fence_m.group(1)[0] == "`" and "`" in fence_m.group(2)):
+            # 开启代码围栏（反引号围栏的 info string 内不允许再含反引号）
+            fence_char = fence_m.group(1)[0]
+            fence_len = len(fence_m.group(1))
+            continue
+
         heading = re.match(r"^(#{1,4})\s+(.+?)\s*$", raw_line)
         if heading:
             level = len(heading.group(1))
             title = heading.group(2)
-            key = _classify_persona_heading(title)
+            key = _classify_persona_heading(title, level=level)
             if key is not None:
                 active_key = key
                 active_level = level
@@ -278,13 +306,12 @@ def parse_persona(filepath: str) -> dict:
                 if level <= active_level:
                     active_key = None
                 else:
-                    # 层内子标题（如 ### 口头禅与高频词）：保留在层内供字段定位，但不会被当成规则列表
+                    # 层内子标题（如 ### 身份差异 / ### 口头禅与高频词）：保留当前层归属，
+                    # 标题带 # 存入 sections 供文本定位但不会被 _extract_rule_items 当规则提取
                     sections[active_key].append(raw_line)
             continue
 
         if active_key is not None:
-            if raw_line.strip().startswith("```"):
-                continue
             sections[active_key].append(raw_line)
 
     result: dict[str, Any] = {
@@ -297,14 +324,18 @@ def parse_persona(filepath: str) -> dict:
         "corrections": [],
     }
 
-    corr_text = "\n".join(sections["correction"])
-    if corr_text.strip() and "暂无" not in corr_text:
-        for line in corr_text.splitlines():
-            line = line.strip()
-            if line.startswith("-") or line.startswith("###"):
-                item = line.lstrip("- #").strip()
-                if item and not item.startswith("{"):
-                    result["corrections"].append(item)
+    # 逐条过滤占位项：不能因某条真实纠错里出现「暂无」二字就把全部纠错一刀切清空
+    placeholders = frozenset({"暂无", "（暂无）", "(暂无)", "暂无记录", "（暂无记录）", "(暂无记录)", "无", "无记录"})
+    corrections: list[str] = []
+    for raw_corr in sections["correction"]:
+        line = raw_corr.strip()
+        if not line or line.startswith("#") or line.startswith(">"):
+            continue
+        cleaned = _strip_rule_markup(re.sub(r"^(?:[-*•]\s+|\d+[.、]\s*)", "", line).strip())
+        if not cleaned or cleaned in placeholders or cleaned.startswith("{") or cleaned in corrections:
+            continue
+        corrections.append(cleaned)
+    result["corrections"] = corrections
 
     return result
 
@@ -1828,7 +1859,12 @@ def main():
         scored = result.get("scored_layers")
         if scored is None and isinstance(result.get("global"), dict):
             scored = result["global"].get("scored_layers")
-        score = float(result.get("overall_score") or 0)
+        try:
+            score = float(result.get("overall_score") or 0)
+        except (TypeError, ValueError):
+            score = 0.0
+        if not math.isfinite(score):
+            score = 0.0
         if not scored:
             print("错误：严格模式下没有可自动评分的 Persona 规则，不能判为验证通过", file=sys.stderr)
             sys.exit(cli.EXIT_FAILURE)

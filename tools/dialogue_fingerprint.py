@@ -25,6 +25,8 @@
 """
 
 import argparse
+import csv
+import io
 import json
 import logging
 import re
@@ -293,18 +295,27 @@ def load_dialogues(filepath: str, fmt: str = "plain") -> list[dict]:
     if fmt == "prts-json":
         data = json.loads(read_text_utf8(path))
         # PRTS JSON 格式: {"voice_lines": [...]} 或直接 [...]
+        # 安全与语义边界：绝不回退第三人称百科 archives 充当第一人称语音语料（会污染口吻指纹），
+        # 也不原样透传含 None / 非 dict / text 非 str 的脏项（下游分句与 len() 会崩）。
+        raw_items: Any = []
         if isinstance(data, list):
-            return data
-        if isinstance(data, dict):
-            if "voice_lines" in data:
-                voice_lines: list[dict] = data["voice_lines"]
-                return voice_lines
-            # 尝试从 game_data_parser 输出格式提取
-            if "archives" in data:
-                return [
-                    {"label": a.get("index", ""), "text": a.get("text", "")} for a in data["archives"] if a.get("text")
-                ]
-        return []
+            raw_items = data
+        elif isinstance(data, dict) and isinstance(data.get("voice_lines"), list):
+            raw_items = data["voice_lines"]
+        clean_lines: list[dict] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            raw_t = item.get("text")
+            if not isinstance(raw_t, str) or not raw_t.strip():
+                continue
+            raw_l = item.get("label") if item.get("label") is not None else item.get("title", "")
+            label = raw_l if isinstance(raw_l, str) else str(raw_l or "")
+            entry = dict(item)
+            entry["label"] = label
+            entry["text"] = raw_t
+            clean_lines.append(entry)
+        return clean_lines
 
     elif fmt == "plain":
         # 纯文本格式，每行一条对话
@@ -325,17 +336,19 @@ def load_dialogues(filepath: str, fmt: str = "plain") -> list[dict]:
         return lines
 
     elif fmt == "csv":
-        # 简易 CSV: label,text
+        # CSV: label,text —— 使用标准库 csv.reader 正确解析引号包裹的逗号文本
         content = read_text_utf8(path)
+        rows = [r for r in csv.reader(io.StringIO(content)) if any(cell.strip() for cell in r)]
         lines = []
-        for i, row in enumerate(content.strip().split("\n")):
-            if i == 0 and "label" in row.lower():
-                continue  # skip header
-            parts = row.split(",", 1)
-            if len(parts) == 2:
-                lines.append({"label": parts[0].strip(), "text": parts[1].strip()})
-            elif len(parts) == 1 and parts[0].strip():
-                lines.append({"label": f"line_{i + 1}", "text": parts[0].strip()})
+        for i, row_cells in enumerate(rows):
+            if i == 0 and row_cells and row_cells[0].strip().lower() == "label":
+                continue  # 仅第一列精确等于 label 视为表头（避免正文含 label 字样被误删）
+            text = ",".join(row_cells[1:]).strip() if len(row_cells) >= 2 else ""
+            label = row_cells[0].strip() if len(row_cells) >= 2 else f"line_{i + 1}"
+            if len(row_cells) == 1:
+                text = row_cells[0].strip()
+            if text:
+                lines.append({"label": label, "text": text})
         return lines
 
     else:
@@ -489,14 +502,18 @@ def analyze_catchphrases(dialogues: list[dict], min_count: int = 3) -> dict:
         dialogues: 对话列表
         min_count: 最小出现次数阈值（默认 3 次）
     """
-    if not dialogues:
+    if not isinstance(dialogues, list) or not dialogues:
         return {"signature_phrases": [], "interpretation": "无对话数据"}
 
     ngram_counter: Counter = Counter()
     total_chars = 0
 
     for d in dialogues:
-        text = d.get("text", "")
+        if not isinstance(d, dict):
+            continue
+        text = d.get("text")
+        if not isinstance(text, str) or not text:
+            continue
         total_chars += len(text)
         # 提取 2~5 gram
         for n in range(2, 6):
@@ -613,6 +630,8 @@ def _collect_all_metrics(dialogues: list[dict]) -> dict:
     返回一个 dict，包含各维度所需的原始计数/列表，
     后续由各维度的结果函数分别处理。
     """
+    if not isinstance(dialogues, list):
+        dialogues = []
     # 维度 1: 句式长度
     sentence_lengths: list[int] = []
 
@@ -628,8 +647,8 @@ def _collect_all_metrics(dialogues: list[dict]) -> dict:
     total_first_person = 0
 
     # 维度 4: 情感词汇
-    emotion_counts: Counter = Counter()
-    total_emotion_words = 0
+    emotion_counts: Any = Counter()
+    total_emotion_words: float = 0
     emotion_examples: dict[str, list[str]] = {}
 
     # 维度 5: 修辞
@@ -651,7 +670,11 @@ def _collect_all_metrics(dialogues: list[dict]) -> dict:
     total_lines = len(dialogues)
 
     for d in dialogues:
-        text = d.get("text", "")
+        if not isinstance(d, dict):
+            continue
+        text = d.get("text")
+        if not isinstance(text, str) or not text:
+            continue
 
         # ── 维度 1: 句式长度 ──
         for s in split_sentences(text):
@@ -1163,21 +1186,47 @@ def generate_contextual_fingerprint(context: dict) -> dict:
     return result
 
 
+def _safe_dim_num(dims: Any, dim_key: str, field: str) -> int | float:
+    """从 ``dimensions[dim_key][field]`` 安全读取有限数值，异常/NaN/None 一律回退 0。"""
+    if not isinstance(dims, dict):
+        return 0
+    sub = dims.get(dim_key)
+    if not isinstance(sub, dict):
+        return 0
+    val = sub.get(field, 0)
+    if isinstance(val, (int, float)) and val == val and abs(val) != float("inf"):
+        return val
+    return 0
+
+
+def _safe_dim_str(dims: Any, dim_key: str, field: str) -> str:
+    """从 ``dimensions[dim_key][field]`` 安全读取字符串，非 str 回退空串。"""
+    if not isinstance(dims, dict):
+        return ""
+    sub = dims.get(dim_key)
+    if not isinstance(sub, dict):
+        return ""
+    val = sub.get(field, "")
+    return val if isinstance(val, str) else ""
+
+
 def compute_shifts(global_fp: dict, slices: dict) -> dict:
     """
     计算各分片与全局指纹的差异（shifts）
     输出可直接写入 Persona Layer 的行为偏移规则
     """
     shifts = {}
+    if not isinstance(global_fp, dict) or not isinstance(slices, dict):
+        return shifts
     global_dims = global_fp.get("dimensions", {})
 
     for slice_key, slice_fp in slices.items():
-        slice_dims = slice_fp.get("dimensions", {})
+        slice_dims = slice_fp.get("dimensions", {}) if isinstance(slice_fp, dict) else {}
         diff_items = []
 
         # 句式长度偏移
-        g_avg = global_dims.get("1_sentence_length", {}).get("avg_length", 0)
-        s_avg = slice_dims.get("1_sentence_length", {}).get("avg_length", 0)
+        g_avg = _safe_dim_num(global_dims, "1_sentence_length", "avg_length")
+        s_avg = _safe_dim_num(slice_dims, "1_sentence_length", "avg_length")
         if g_avg > 0 and abs(s_avg - g_avg) / g_avg > 0.3:
             direction = "偏短" if s_avg < g_avg else "偏长"
             diff_items.append(
@@ -1191,8 +1240,8 @@ def compute_shifts(global_fp: dict, slices: dict) -> dict:
             )
 
         # 省略号频率偏移
-        g_ell = global_dims.get("2_pause_markers", {}).get("ellipsis_pct", 0)
-        s_ell = slice_dims.get("2_pause_markers", {}).get("ellipsis_pct", 0)
+        g_ell = _safe_dim_num(global_dims, "2_pause_markers", "ellipsis_pct")
+        s_ell = _safe_dim_num(slice_dims, "2_pause_markers", "ellipsis_pct")
         if g_ell > 0 and abs(s_ell - g_ell) / g_ell > 0.4:
             direction = "更多沉默" if s_ell > g_ell else "更少沉默"
             diff_items.append(
@@ -1217,8 +1266,8 @@ def compute_shifts(global_fp: dict, slices: dict) -> dict:
             )
 
         # 情感主导偏移
-        g_dom = global_dims.get("4_emotion_vocabulary", {}).get("dominant", "")
-        s_dom = slice_dims.get("4_emotion_vocabulary", {}).get("dominant", "")
+        g_dom = _safe_dim_str(global_dims, "4_emotion_vocabulary", "dominant")
+        s_dom = _safe_dim_str(slice_dims, "4_emotion_vocabulary", "dominant")
         if g_dom and s_dom and g_dom != s_dom:
             diff_items.append(
                 {
@@ -1230,8 +1279,8 @@ def compute_shifts(global_fp: dict, slices: dict) -> dict:
             )
 
         # 否定句频率偏移
-        g_neg = global_dims.get("5_rhetoric_patterns", {}).get("negation_pct", 0)
-        s_neg = slice_dims.get("5_rhetoric_patterns", {}).get("negation_pct", 0)
+        g_neg = _safe_dim_num(global_dims, "5_rhetoric_patterns", "negation_pct")
+        s_neg = _safe_dim_num(slice_dims, "5_rhetoric_patterns", "negation_pct")
         if g_neg > 0 and abs(s_neg - g_neg) / g_neg > 0.4:
             direction = "更多否定" if s_neg > g_neg else "更少否定"
             diff_items.append(

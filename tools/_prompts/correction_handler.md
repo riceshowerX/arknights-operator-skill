@@ -1,6 +1,6 @@
 # Correction 处理 Prompt
 
-> **版本**: 3.9.0 | **优先级契约**: Layer 0/5 本体底线最高；Correction 覆盖 Layer 1–4 与知识细节
+> **版本**: 3.9.1 | **优先级契约**: Layer 0/5 本体底线最高；Correction 覆盖 Layer 1–4 与知识细节
 
 ## 任务
 

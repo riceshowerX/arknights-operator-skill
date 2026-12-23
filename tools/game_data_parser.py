@@ -370,7 +370,7 @@ def _render_templates(text: str) -> str:
 
 def clean_wikitext(raw: str) -> str:
     """移除 MediaWiki 标记，保留纯文本"""
-    text = raw
+    text = raw if isinstance(raw, str) else ("" if raw is None else str(raw))
 
     # 移除 HTML 注释
     text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
@@ -399,8 +399,8 @@ def clean_wikitext(raw: str) -> str:
     # 移除加粗/斜体标记
     text = re.sub(r"'{2,5}", "", text)
 
-    # 移除 HTML 标签
-    text = re.sub(r"<[^>]+>", "", text)
+    # 移除 HTML 标签（要求 < 后紧跟可选 / 与 ASCII 字母标签名，避免把正文「攻击力 < 3000 且防御 > 100」整段误删）
+    text = re.sub(r"</?\s*[a-zA-Z][a-zA-Z0-9]*(?:\s[^<>]*)?>", "", text)
 
     # 还原 HTML 实体（&nbsp; / &amp; 等）并清理多余空白
     text = html.unescape(text).replace("\xa0", " ")
@@ -833,6 +833,8 @@ def extract_operator_data_from_wikitext(wikitext: str, name: str) -> dict[str, A
         - ``wikitext_length``: 原始 wikitext 字符数
         - ``wikitext_snippet``: 前 200 字符预览（用于调试格式问题）
     """
+    # 非字符串输入（如 None 或 JSON 数字）先安全规整，避免 len()/切片抛 TypeError
+    wikitext = wikitext if isinstance(wikitext, str) else ("" if wikitext is None else str(wikitext))
     # 解析报告
     report: dict[str, Any] = {
         "parsed_fields": [],
@@ -953,7 +955,31 @@ def _extract_voice_from_markdown(md_text: str) -> list[dict[str, str]]:
             seen.add(key)
             lines_out.append({"label": clean_label, "text": clean_text})
 
-    for raw_line in md_text.splitlines():
+    raw_lines = md_text.splitlines()
+    header_words = {
+        "标题",
+        "语音标题",
+        "语音",
+        "类型",
+        "名称",
+        "label",
+        "标签",
+        "文本",
+        "内容",
+        "语音文本",
+        "title",
+        "text",
+        "台词文本",
+    }
+
+    def _is_sep_row(line_text: str) -> bool:
+        ls = line_text.strip()
+        if not ls.startswith("|"):
+            return False
+        cs = [c.strip() for c in re.split(r"(?<!\\)\|", ls.strip("|"))]
+        return bool(cs) and all(re.fullmatch(r":?-{2,}:?", c) for c in cs if c != "") and any("-" in c for c in cs)
+
+    for idx, raw_line in enumerate(raw_lines):
         s = raw_line.strip()
         if not s:
             continue
@@ -964,7 +990,16 @@ def _extract_voice_from_markdown(md_text: str) -> list[dict[str, str]]:
             if all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
                 continue
             if len(cells) >= 2:
-                if cells[0] in ("标题", "语音标题", "语音", "类型", "名称", "label"):
+                # 表头识别：1) 下一非空行是 Markdown 分隔行（标准表格表头 100% 命中）；
+                # 2) 前两列同时命中常见表头词（兼容无分隔行的简表，不误删真实语音标题）
+                nxt = ""
+                for look in raw_lines[idx + 1 :]:
+                    if look.strip():
+                        nxt = look
+                        break
+                c0_clean = re.sub(r"\*\*|`", "", cells[0]).strip().lower()
+                c1_clean = re.sub(r"\*\*|`", "", cells[1]).strip().lower()
+                if _is_sep_row(nxt) or (c0_clean in header_words and c1_clean in header_words):
                     continue
                 _add(cells[0], cells[1])
             continue
@@ -1059,7 +1094,7 @@ def parse_local_file(filepath: str) -> dict[str, Any]:
             section_bucket.setdefault(sec_key, []).append(sec_body)
         if not sec_body:
             continue
-        if "语音" in title or "台词" in title:
+        if "语音" in title or "台词" in title or "voice" in title.lower():
             voice_lines.extend(_extract_voice_from_markdown(sec_body))
         else:
             cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", sec_body)

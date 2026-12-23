@@ -21,6 +21,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 # 确保 tools 目录在 import 路径中
 _TOOLS_DIR = Path(__file__).parent
@@ -221,6 +222,8 @@ def classify_speech_acts(text: str, matcher: "SemanticMatcher | None" = None) ->
         text: 台词文本
         matcher: 可选的语义匹配器（由 :func:`build_semantic_matcher` 构建）
     """
+    if not isinstance(text, str) or not text:
+        return []
     best: dict[str, tuple[float, str]] = {}  # type → (confidence, label)
     for pattern, act_type, confidence, label in COMPILED_RULES:
         if pattern.search(text):
@@ -286,10 +289,19 @@ def classify_with_context(
         每条台词的话语行为分类结果列表
     """
     results: list[list[dict]] = []
+    if not isinstance(lines, list):
+        return results
+    try:
+        window = max(0, int(window))
+    except (TypeError, ValueError):
+        window = 2
 
     for i, line in enumerate(lines):
+        if not isinstance(line, dict):
+            results.append([])
+            continue
         text = line.get("text", "")
-        if not text or line.get("source") == "archive":
+        if not isinstance(text, str) or not text or line.get("source") == "archive":
             results.append([])
             continue
 
@@ -356,14 +368,34 @@ def detect_behavior_chains(
     from collections import Counter
 
     # 提取行为序列
+    if not isinstance(lines, list):
+        return []
+    try:
+        min_chain_length = max(1, int(min_chain_length))
+    except (TypeError, ValueError):
+        min_chain_length = 3
+    try:
+        min_occurrences = max(1, int(min_occurrences))
+    except (TypeError, ValueError):
+        min_occurrences = 2
     act_sequence: list[str] = []
     for line in lines:
-        if line.get("source") == "archive":
+        if not isinstance(line, dict) or line.get("source") == "archive":
             continue
         acts = line.get("speech_acts", [])
-        if acts:
-            # 取置信度最高的行为
-            best_act = max(acts, key=lambda a: a.get("confidence", 0))
+        if isinstance(acts, list) and acts:
+            valid_acts = [a for a in acts if isinstance(a, dict) and isinstance(a.get("type"), str) and a["type"]]
+            if not valid_acts:
+                continue
+            # 取置信度最高的行为（过滤 None/字符串/NaN 等非有限数值，防比较 TypeError）
+            best_act = max(
+                valid_acts,
+                key=lambda a: (
+                    float(a["confidence"])
+                    if isinstance(a.get("confidence"), (int, float)) and a.get("confidence") == a.get("confidence")
+                    else 0.0
+                ),
+            )
             act_sequence.append(best_act["type"])
 
     if len(act_sequence) < min_chain_length:
@@ -439,24 +471,32 @@ def detect_emotion_asymmetry(
 
     例如：对 A 宽慰但对 B 回避 → 角色对两人的信任度不同
     """
+    if not isinstance(profile, dict):
+        return []
     by_interlocutor = profile.get("by_interlocutor", {})
+    if not isinstance(by_interlocutor, dict):
+        return []
     asymmetries: list[dict] = []
 
-    persons = list(by_interlocutor.keys())
+    persons = [k for k in by_interlocutor if isinstance(k, str)]
     for i in range(len(persons)):
         for j in range(i + 1, len(persons)):
             p1, p2 = persons[i], persons[j]
             if p1 == "unknown" or p2 == "unknown":
                 continue
 
-            acts1 = by_interlocutor[p1]
-            acts2 = by_interlocutor[p2]
+            raw1 = by_interlocutor[p1]
+            raw2 = by_interlocutor[p2]
+            if not isinstance(raw1, dict) or not isinstance(raw2, dict):
+                continue
+            acts1 = {k: v for k, v in raw1.items() if isinstance(v, (int, float)) and v == v}
+            acts2 = {k: v for k, v in raw2.items() if isinstance(v, (int, float)) and v == v}
             total1 = sum(acts1.values()) or 1
             total2 = sum(acts2.values()) or 1
 
             # 找出差异最大的行为类型
             all_types = set(acts1.keys()) | set(acts2.keys())
-            max_delta = 0
+            max_delta: float = 0.0
             max_type = ""
             for t in all_types:
                 pct1 = acts1.get(t, 0) / total1
@@ -504,12 +544,14 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
     lines_with_acts = 0
     semantic_lines = 0
 
+    if not isinstance(annotated_lines, list):
+        annotated_lines = []
     for line in annotated_lines:
+        # 先判类型再取字段（原顺序颠倒导致非 dict 行在 isinstance 检查前就 AttributeError）
+        if not isinstance(line, dict):
+            continue
         # 只分析语音和剧情行
         if line.get("source") == "archive":
-            continue
-
-        if not isinstance(line, dict):
             continue
         acts = line.get("speech_acts", [])
         if not acts or not isinstance(acts, list):
@@ -565,14 +607,30 @@ def build_speech_act_profile(annotated_lines: list[dict]) -> dict:
 
 def detect_behavioral_patterns(profile: dict) -> list[dict]:
     """检测行为模式，生成可直接写入 Persona 的规则"""
-    patterns = []
-    global_dist = profile.get("global", {})
-    by_situation = profile.get("by_situation", {})
-    by_interlocutor = profile.get("by_interlocutor", {})
-    by_phase = profile.get("by_phase", {})
+    patterns: list[dict[str, Any]] = []
+    if not isinstance(profile, dict):
+        return patterns
+
+    def _as_num(val: Any) -> float:
+        if isinstance(val, (int, float)) and val == val:
+            return float(val)
+        return 0.0
+
+    raw_g = profile.get("global")
+    global_dist: dict = raw_g if isinstance(raw_g, dict) else {}
+    raw_s = profile.get("by_situation")
+    by_situation: dict = raw_s if isinstance(raw_s, dict) else {}
+    raw_i = profile.get("by_interlocutor")
+    by_interlocutor: dict = raw_i if isinstance(raw_i, dict) else {}
+    raw_p = profile.get("by_phase")
+    by_phase: dict = raw_p if isinstance(raw_p, dict) else {}
+    raw_cs = by_situation.get("comfort")
+    comfort_sit: dict = raw_cs if isinstance(raw_cs, dict) else {}
+    raw_cts = by_situation.get("confront")
+    confront_sit: dict = raw_cts if isinstance(raw_cts, dict) else {}
 
     # 模式1：高回避倾向
-    evade_ratio = global_dist.get("evade", 0)
+    evade_ratio = _as_num(global_dist.get("evade", 0))
     if evade_ratio > 0.12:
         patterns.append(
             {
@@ -585,10 +643,10 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
 
     # 模式2：选择性邀请
     # by_situation 使用原始计数，需要归一化后比较
-    comfort_total = sum(by_situation.get("comfort", {}).values()) or 1
-    confront_total = sum(by_situation.get("confront", {}).values()) or 1
-    comfort_invite_ratio = by_situation.get("comfort", {}).get("invite", 0) / comfort_total
-    confront_invite_ratio = by_situation.get("confront", {}).get("invite", 0) / confront_total
+    comfort_total = sum(_as_num(v) for v in comfort_sit.values()) or 1
+    confront_total = sum(_as_num(v) for v in confront_sit.values()) or 1
+    comfort_invite_ratio = _as_num(comfort_sit.get("invite", 0)) / comfort_total
+    confront_invite_ratio = _as_num(confront_sit.get("invite", 0)) / confront_total
     if comfort_invite_ratio > 0 and confront_invite_ratio == 0:
         patterns.append(
             {
@@ -600,8 +658,8 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
         )
 
     # 模式3：克制型情感表达
-    restrain_ratio = global_dist.get("restrain", 0)
-    comfort_ratio = global_dist.get("comfort", 0)
+    restrain_ratio = _as_num(global_dist.get("restrain", 0))
+    comfort_ratio = _as_num(global_dist.get("comfort", 0))
     if restrain_ratio > 0.08 and comfort_ratio > 0.08:
         patterns.append(
             {
@@ -613,13 +671,16 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
         )
 
     # 模式4：对象差异化
-    for person, person_acts in by_interlocutor.items():
-        if person == "unknown" or not person_acts:
+    for person, raw_p_acts in by_interlocutor.items():
+        if person == "unknown" or not isinstance(raw_p_acts, dict) or not raw_p_acts:
             continue
-        total_person = sum(person_acts.values()) or 1
-        dominant_act = max(person_acts, key=person_acts.get)
-        dominant_pct = person_acts[dominant_act] / total_person
-        if dominant_pct > 0.3 and person_acts[dominant_act] >= 2:
+        p_counts: dict = {k: _as_num(v) for k, v in raw_p_acts.items() if _as_num(v) > 0}
+        if not p_counts:
+            continue
+        total_person = sum(p_counts.values()) or 1
+        dominant_act = max(p_counts, key=lambda k: p_counts[k])
+        dominant_pct = p_counts[dominant_act] / total_person
+        if dominant_pct > 0.3 and p_counts[dominant_act] >= 2:
             act_label = ACT_TYPE_LABELS.get(dominant_act, dominant_act)
             patterns.append(
                 {
@@ -633,12 +694,13 @@ def detect_behavioral_patterns(profile: dict) -> list[dict]:
     # 模式5：时期偏移
     if len(by_phase) >= 2:
         for phase_id, phase_acts in by_phase.items():
-            if phase_id == "unknown":
+            if phase_id == "unknown" or not isinstance(phase_acts, dict) or not phase_acts:
                 continue
-            phase_total = sum(phase_acts.values()) or 1
-            for act_type, count in phase_acts.items():
+            phase_total = sum(_as_num(v) for v in phase_acts.values()) or 1
+            for act_type, raw_count in phase_acts.items():
+                count = _as_num(raw_count)
                 phase_pct = count / phase_total
-                global_pct = global_dist.get(act_type, 0)
+                global_pct = _as_num(global_dist.get(act_type, 0))
                 delta = phase_pct - global_pct
                 if abs(delta) > 0.15 and count >= 2:
                     act_label = ACT_TYPE_LABELS.get(act_type, act_type)
@@ -693,7 +755,9 @@ def main():
         row = dict(ln) if isinstance(ln, dict) else {}
         if not isinstance(row.get("text"), str):
             row["text"] = str(row.get("text") or "")
-        if row.get("context") is not None and not isinstance(row.get("context"), dict):
+        # 注意 context 为 JSON null（None）时也必须规整为 {}：
+        # 否则写回 context.json 后 relationship_graph 等下游的 line.get("context", {}).get() 会连环崩溃
+        if not isinstance(row.get("context"), dict):
             row["context"] = {}
         annotated_lines.append(row)
     context["annotated_lines"] = annotated_lines

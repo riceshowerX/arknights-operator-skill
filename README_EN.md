@@ -13,7 +13,7 @@
   <a href="https://github.com/riceshowerX/arknights-operator-skill/releases"><img src="https://img.shields.io/github/v/release/riceshowerX/arknights-operator-skill?display_name=tag&label=release&color=2563EB" alt="Release"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-2563EB.svg" alt="Python"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/runtime%20deps-0-0F172A.svg" alt="Zero runtime dependencies"></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/tests-735%20passed-059669.svg" alt="Tests"></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/tests-810%20passed-059669.svg" alt="Tests"></a>
   <a href="tests/COVERAGE.md"><img src="https://img.shields.io/badge/coverage-72.64%25%20(gate%20%E2%89%A566%25)-059669.svg" alt="Coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0F172A.svg" alt="License"></a>
 </p>
@@ -129,7 +129,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 ```
 
-Or install directly from GitHub: `pip install "git+https://github.com/riceshowerX/arknights-operator-skill.git"`, or download `arknights_operator_skill-3.9.0-py3-none-any.whl` from the [Releases](https://github.com/riceshowerX/arknights-operator-skill/releases) page.
+Or install directly from GitHub: `pip install "git+https://github.com/riceshowerX/arknights-operator-skill.git"`, or download `arknights_operator_skill-3.9.1-py3-none-any.whl` from the [Releases](https://github.com/riceshowerX/arknights-operator-skill/releases) page.
 Installing exposes the CLI command **`arknights-distill`** (identical to `python3 tools/pipeline.py`).
 
 ### 2. 30-Second Offline Demo (no network, no repo writes)
@@ -279,15 +279,15 @@ Canonical sources: `tools/artifacts.py` and [`docs/ARTIFACTS.md`](docs/ARTIFACTS
 
 ## Quality & Testing
 
-Measured on `v3.9.0` (2026-12-23):
+Measured on `v3.9.1` (2026-12-23):
 
 | Check | Result |
 |---|---|
-| Test suite (stdlib-only, without `pypinyin`/`PyYAML`/`jsonschema`) | **735 passed, 2 subtests passed** |
-| Test suite (with `pypinyin`/`PyYAML`/`jsonschema` installed) | **735 passed, 2 subtests passed** (identical results) |
-| Branch coverage (`pytest --cov=tools --cov-branch`) | **72.64%** (statements 6195/8142 = 76.09%, branches 2562/3914 = 65.46%; CI gate `--cov-fail-under=66`); `agent_brief.py` alone at **89.46%** |
-| `ruff check` / `ruff format --check` | 0 errors, 51 files formatted |
-| `mypy tools/` | 0 issues across 24 source files |
+| Test suite (stdlib-only, without `pypinyin`/`PyYAML`/`jsonschema`) | **810 passed, 2 subtests passed** |
+| Test suite (with `pypinyin`/`PyYAML`/`jsonschema` installed) | **810 passed, 2 subtests passed** (identical results) |
+| Branch coverage (`pytest --cov=tools --cov-branch`) | **74.73%** (statements 6730/8628 = 78.00%, branches 2839/4176 = 67.98%; CI gate `--cov-fail-under=66`); `agent_brief.py` alone at **89.67%** |
+| `ruff check` / `ruff format --check` | 0 errors, 52 files formatted |
+| `mypy tools/` (with `check_untyped_defs = true`) | 0 issues across 24 source files |
 | `context.schema.json` (Draft 2020-12) | 0 errors on both bundled `context.json` files |
 | Official `quick_validate.py` | `Skill is valid!` (root, `operators/w`, `operators/te-lei-xi-ya`) |
 | Packaging (`build`, `twine check`, asset checks, wheel install) | All 7 JSON data files and 7 prompt templates present in wheel/sdist |

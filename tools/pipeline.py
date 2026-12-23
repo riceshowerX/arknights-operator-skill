@@ -45,6 +45,7 @@
 import argparse
 import importlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -357,6 +358,122 @@ def _is_valid_dict_artifact(path: Path) -> bool:
     return isinstance(data, dict) and bool(data)
 
 
+def _safe_count(val: Any) -> int:
+    try:
+        return max(0, int(val or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _extract_pv_score(pv_d: dict) -> float | None:
+    """提取有限的 Persona 一致性总分（overall_score 缺失/None 时回退 score），异常返回 None。"""
+    if not isinstance(pv_d, dict) or pv_d.get("error"):
+        return None
+    raw = pv_d.get("overall_score")
+    if raw is None:
+        raw = pv_d.get("score")
+    if raw is None:
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _report_list_or_summary_count(report: dict, summary: dict, list_key: str, summary_key: str) -> int:
+    raw_list = report.get(list_key)
+    if isinstance(raw_list, list):
+        return len(raw_list)
+    return _safe_count(summary.get(summary_key, 0))
+
+
+def _report_stale_against_drafts(out: Path, report_name: str) -> bool:
+    """正文（knowledge.md / persona.md）比校验报告更新超过 1 秒视为报告过期（容差同 --resume 判据）。"""
+    report_path = out / report_name
+    if not report_path.is_file():
+        return False
+    try:
+        report_mtime = report_path.stat().st_mtime
+    except OSError:
+        return True
+    for md_name in ("knowledge.md", "persona.md"):
+        md_path = out / md_name
+        try:
+            if md_path.is_file() and md_path.stat().st_size > 0 and report_mtime + 1.0 < md_path.stat().st_mtime:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _collect_validation_problems(out: Path) -> tuple[list[str], dict[str, Any]]:
+    """集中判定角色目录的校验问题（供状态报告与 run_full 收尾共用同一口径）。
+
+    口径与 ``canon_checker --strict``、``persona_validator --strict``（>=60 分、非 error）对齐，
+    额外防御：报告文件缺失、JSON 损坏、分数 NaN/缺失，以及正文在校验后被改动导致报告过期。
+    """
+    problems: list[str] = []
+
+    pv_path = out / ARTIFACT.PERSONA_VALIDATION
+    pv_raw = load_json_safe(pv_path)
+    pv_d = pv_raw if isinstance(pv_raw, dict) and pv_raw else {}
+    has_pv_report = bool(pv_d)
+    pv_score = _extract_pv_score(pv_d) if pv_d else None
+    if not pv_path.is_file() or not has_pv_report:
+        problems.append("缺少有效的 persona_validation.json（尚未完成 Persona 一致性验证）")
+    else:
+        if pv_d.get("error"):
+            problems.append("persona_validation.json 记录了校验错误（error）")
+        elif pv_score is None:
+            problems.append("Persona 一致性总分缺失或不是有限数值（存在 NaN/脏值）")
+        elif pv_score < 60.0:
+            problems.append(f"Persona 一致性总分 {pv_score:.1f} < 60（D 级，严重不一致）")
+    if _report_stale_against_drafts(out, ARTIFACT.PERSONA_VALIDATION):
+        problems.append("persona.md 或 knowledge.md 在 Persona 校验后被修改，报告已过期需重跑校验")
+
+    canon_path = out / ARTIFACT.VALIDATION
+    canon_raw = load_json_safe(canon_path)
+    canon_d = canon_raw if isinstance(canon_raw, dict) and canon_raw else {}
+    has_canon_report = bool(canon_d)
+    canon_summary = canon_d.get("summary")
+    canon_summary_d = canon_summary if isinstance(canon_summary, dict) else {}
+    canon_conflicted = _safe_count(canon_summary_d.get("conflicted", 0))
+    if not canon_path.is_file() or not has_canon_report:
+        problems.append("缺少有效的 validation.json（尚未完成设定交叉验证）")
+    else:
+        if canon_conflicted > 0:
+            problems.append(f"存在 {canon_conflicted} 项跨来源设定冲突（conflicted）")
+        mis_n = _report_list_or_summary_count(
+            canon_d, canon_summary_d, "misconception_warnings", "misconception_warnings"
+        )
+        if mis_n > 0:
+            problems.append(f"存在 {mis_n} 条误区警告（misconception_warnings）")
+        gen_n = _report_list_or_summary_count(canon_d, canon_summary_d, "generic_pattern_warnings", "generic_warnings")
+        if gen_n > 0:
+            problems.append(f"存在 {gen_n} 条通用误解警告（generic_pattern_warnings）")
+        issues = canon_d.get("character_consistency_issues")
+        err_cons_n = (
+            sum(1 for iss in issues if isinstance(iss, dict) and iss.get("severity") == "error")
+            if isinstance(issues, list)
+            else 0
+        )
+        if err_cons_n > 0:
+            problems.append(f"存在 {err_cons_n} 处角色一致性问题（severity=error）")
+    if _report_stale_against_drafts(out, ARTIFACT.VALIDATION):
+        problems.append("knowledge.md 或 persona.md 在设定交叉验证后被修改，validation.json 已过期需重跑")
+
+    info = {
+        "has_persona_report": has_pv_report,
+        "persona_score": pv_score,
+        "persona_grade": pv_d.get("grade") if isinstance(pv_d.get("grade"), str) else None,
+        "has_canon_report": has_canon_report,
+        "canon_conflicted": canon_conflicted,
+        "problems": problems,
+    }
+    return problems, info
+
+
 def _step_completed(output_dir: str, step_name: str, slug: str = "") -> bool:
     """检查步骤的中间产物是否已完成且有效（用于 --resume）
 
@@ -604,8 +721,19 @@ class PipelineRunner:
             return True
 
         self.status = "completed"
-        self._update_meta_delivery("ready", [])
-        logger.info("流水线完成（knowledge.md 与 persona.md 均已就绪）！输出目录: %s", cfg.output_dir)
+        val_problems, _ = _collect_validation_problems(Path(cfg.output_dir))
+        if val_problems:
+            # 非严格模式不阻断 run_full 返回 True / self.status="completed"（遵守布尔契约），
+            # 但 meta.delivery_status 必须如实标记 needs_revision，绝不能与 --status 的报告自相矛盾地写成 ready。
+            self._update_meta_delivery("needs_revision", [], problems=val_problems)
+            logger.warning(
+                "正文已齐备，但当前校验报告存在 %d 项待修订问题（meta.delivery_status 已标记为 needs_revision）：%s",
+                len(val_problems),
+                "；".join(val_problems[:2]),
+            )
+        else:
+            self._update_meta_delivery("ready", [])
+            logger.info("流水线完成（knowledge.md 与 persona.md 均已就绪且校验通过）！输出目录: %s", cfg.output_dir)
         return True
 
     def _refresh_derived_outputs(self) -> None:
@@ -627,19 +755,31 @@ class PipelineRunner:
         except Exception as exc:  # 派生摘要失败不应推翻已完成的工具链计算
             logger.warning("刷新证据简报或 SKILL.md 摘要时出现异常（已跳过，不影响主产物）: %s", exc)
 
-    def _update_meta_delivery(self, delivery_status: str, missing: list[str]) -> None:
+    def _update_meta_delivery(
+        self, delivery_status: str, missing: list[str], problems: list[str] | None = None
+    ) -> None:
         """同步 ``meta.json`` 的交付状态字段，避免正文补齐后仍残留 pending 标记。"""
         meta_path = Path(self.config.output_dir) / ARTIFACT.META
         meta = load_json_safe(meta_path)
         if not isinstance(meta, dict):
             return
-        if meta.get("delivery_status") == delivery_status and list(meta.get("missing_deliverables") or []) == missing:
+        old_issues = meta.get("validation_issues") if isinstance(meta.get("validation_issues"), list) else []
+        new_issues = list(problems or [])
+        if (
+            meta.get("delivery_status") == delivery_status
+            and list(meta.get("missing_deliverables") or []) == missing
+            and old_issues == new_issues
+        ):
             return
         meta["delivery_status"] = delivery_status
         if missing:
             meta["missing_deliverables"] = list(missing)
         else:
             meta.pop("missing_deliverables", None)
+        if new_issues:
+            meta["validation_issues"] = new_issues
+        else:
+            meta.pop("validation_issues", None)
         try:
             from shared_utils import atomic_write_json
 
@@ -900,32 +1040,34 @@ class PipelineRunner:
             if cfg.strict:
                 canon_args.append("--strict")
             canon_ok = self._run_tool("canon_checker", canon_args, "设定一致性校验")
-            if cfg.strict and validation_path.is_file():
-                report = load_json_safe(validation_path)
-                if not isinstance(report, dict):
+            # 同时核对落盘报告内容（不只看子进程退出码），与 canon_checker --strict 口径对齐
+            report = load_json_safe(validation_path) if validation_path.is_file() else None
+            if not isinstance(report, dict) or report.get("error"):
+                logger.error("validation.json 缺失、损坏或包含 error（--strict 下判失败）")
+                canon_ok = False
+            else:
+                summary_raw = report.get("summary")
+                summary: dict = summary_raw if isinstance(summary_raw, dict) else {}
+                conf_n = _safe_count(summary.get("conflicted", 0))
+                mis_n = _report_list_or_summary_count(
+                    report, summary, "misconception_warnings", "misconception_warnings"
+                )
+                gen_n = _report_list_or_summary_count(report, summary, "generic_pattern_warnings", "generic_warnings")
+                issues = report.get("character_consistency_issues")
+                err_cons_n = (
+                    sum(1 for iss in issues if isinstance(iss, dict) and iss.get("severity") == "error")
+                    if isinstance(issues, list)
+                    else 0
+                )
+                if conf_n > 0 or mis_n > 0 or gen_n > 0 or err_cons_n > 0:
+                    logger.error(
+                        "canon_checker 报告存在问题（conflicted=%d, misconception=%d, generic=%d, char_error=%d）",
+                        conf_n,
+                        mis_n,
+                        gen_n,
+                        err_cons_n,
+                    )
                     canon_ok = False
-                else:
-                    summary_raw = report.get("summary")
-                    summary: dict = summary_raw if isinstance(summary_raw, dict) else {}
-                    conf_n = int(summary.get("conflicted", 0) or 0)
-                    mis_n = (
-                        len(report.get("misconception_warnings") or [])
-                        if isinstance(report.get("misconception_warnings"), list)
-                        else int(summary.get("misconception_warnings", 0) or 0)
-                    )
-                    gen_n = (
-                        len(report.get("generic_pattern_warnings") or [])
-                        if isinstance(report.get("generic_pattern_warnings"), list)
-                        else int(summary.get("generic_warnings", 0) or 0)
-                    )
-                    if conf_n > 0 or mis_n > 0 or gen_n > 0:
-                        logger.error(
-                            "canon_checker 报告存在设定冲突或误区警告（conflicted=%d, misconception=%d, generic=%d）",
-                            conf_n,
-                            mis_n,
-                            gen_n,
-                        )
-                        canon_ok = False
             results.append(("canon_checker", canon_ok))
 
         # persona_validator: 使用 --persona + --context-json
@@ -942,22 +1084,21 @@ class PipelineRunner:
                 pv_args.append("--strict")
             pv_ok = self._run_tool("persona_validator", pv_args, "Persona 一致性验证")
             pv_report_path = Path(cfg.output_dir) / ARTIFACT.PERSONA_VALIDATION
-            if pv_report_path.is_file():
-                pv_report = load_json_safe(pv_report_path)
-                if not isinstance(pv_report, dict) or pv_report.get("error"):
-                    logger.error("persona_validation.json 缺失有效分数或包含 error（非严格模式记录为校验未通过）")
+            pv_report = load_json_safe(pv_report_path) if pv_report_path.is_file() else None
+            if not isinstance(pv_report, dict) or pv_report.get("error"):
+                logger.error("persona_validation.json 未生成、缺失有效分数或包含 error")
+                pv_ok = False
+            else:
+                pv_score = _extract_pv_score(pv_report)
+                if pv_score is None:
+                    logger.error("persona_validation.json 的 overall_score 缺失或不是有限数值")
                     pv_ok = False
-                else:
-                    try:
-                        pv_score = float(pv_report.get("overall_score", pv_report.get("score", 0)) or 0)
-                    except (TypeError, ValueError):
-                        pv_score = 0.0
-                    if pv_score < 60.0:
-                        if cfg.strict:
-                            logger.error("Persona 一致性总分 %.1f < 60（D 级），严格模式判失败", pv_score)
-                            pv_ok = False
-                        else:
-                            logger.warning("Persona 一致性总分 %.1f 偏低（<60），请注意人工复核", pv_score)
+                elif pv_score < 60.0:
+                    if cfg.strict:
+                        logger.error("Persona 一致性总分 %.1f < 60（D 级），严格模式判失败", pv_score)
+                        pv_ok = False
+                    else:
+                        logger.warning("Persona 一致性总分 %.1f 偏低（<60），请注意人工复核", pv_score)
             results.append(("persona_validator", pv_ok))
 
         failed = [name for name, ok in results if not ok]
@@ -1150,11 +1291,19 @@ def collect_pipeline_status(output_dir: str, slug: str = "", name: str = "") -> 
         or str(od_d.get("slug") or "").strip()
         or out.name
     )
+    # 产物归属核对 slug 绝不使用目录名 fallback（out.name 只是文件夹名，不是角色 slug），
+    # 避免 --status --output-dir /path/to/my-folder 在目录名与角色 slug 不同时误报 fetch/annotate 未完成。
+    verify_slug = (
+        str(slug or "").strip()
+        or str(meta_d.get("slug") or "").strip()
+        or str(ctx_d.get("slug") or "").strip()
+        or str(od_d.get("slug") or "").strip()
+    )
 
     steps_done = {
-        "fetch": _step_completed(str(out), "fetch", resolved_slug),
-        "annotate": _step_completed(str(out), "annotate", resolved_slug),
-        "analyze": _step_completed(str(out), "analyze", resolved_slug),
+        "fetch": _step_completed(str(out), "fetch", verify_slug),
+        "annotate": _step_completed(str(out), "annotate", verify_slug),
+        "analyze": _step_completed(str(out), "analyze", verify_slug),
         # validate 在 --resume 判据中刻意永不跳过；对外状态报告展示其产物是否已落盘
         "validate": (out / ARTIFACT.VALIDATION).is_file() or (out / ARTIFACT.PERSONA_VALIDATION).is_file(),
         "write": (
@@ -1168,34 +1317,10 @@ def collect_pipeline_status(output_dir: str, slug: str = "", name: str = "") -> 
 
     missing_deliverables = [fn for fn in ("knowledge.md", "persona.md") if not _nonempty_md(out / fn)]
 
-    pv = load_json_safe(out / ARTIFACT.PERSONA_VALIDATION)
-    pv_d = pv if isinstance(pv, dict) else {}
-    pv_score: float | None = None
-    raw_pv_score = pv_d.get("overall_score")
-    if raw_pv_score is not None and not pv_d.get("error"):
-        try:
-            pv_score = float(raw_pv_score)
-        except (TypeError, ValueError):
-            pv_score = None
-    canon = load_json_safe(out / ARTIFACT.VALIDATION)
-    canon_d = canon if isinstance(canon, dict) else {}
-    canon_summary = canon_d.get("summary")
-    canon_summary_d = canon_summary if isinstance(canon_summary, dict) else {}
-    try:
-        canon_conflicted = int(canon_summary_d.get("conflicted", 0) or 0)
-    except (TypeError, ValueError):
-        canon_conflicted = 0
-
-    validation_info: dict[str, Any] = {
-        "has_persona_report": bool(pv_d),
-        "persona_score": pv_score,
-        "persona_grade": pv_d.get("grade") if isinstance(pv_d.get("grade"), str) else None,
-        "has_canon_report": bool(canon_d),
-        "canon_conflicted": canon_conflicted,
-    }
+    val_problems, validation_info = _collect_validation_problems(out)
 
     pipeline_data_ready = (out / ARTIFACT.CONTEXT).is_file() and steps_done["analyze"]
-    validation_problem = (pv_score is not None and pv_score < 60.0) or canon_conflicted > 0 or bool(pv_d.get("error"))
+    has_validation_problem = bool(val_problems)
 
     is_skeleton_only = meta_d.get("delivery_status") == "skeleton_only"
     if not pipeline_data_ready:
@@ -1204,7 +1329,7 @@ def collect_pipeline_status(output_dir: str, slug: str = "", name: str = "") -> 
         overall_status = "skeleton_only"
     elif missing_deliverables:
         overall_status = "awaiting_draft"
-    elif validation_problem:
+    elif has_validation_problem:
         overall_status = "needs_revision"
     else:
         overall_status = "ready"
@@ -1243,7 +1368,9 @@ def collect_pipeline_status(output_dir: str, slug: str = "", name: str = "") -> 
                 str(out / fn) for fn in (ARTIFACT.PERSONA_VALIDATION, ARTIFACT.VALIDATION) if (out / fn).is_file()
             ],
             "command": strict_resume_cmd,
-            "reason": "正文已存在但校验分数 <60 或存在设定冲突，请结合简报第 2 节与校验报告定向修订。",
+            "reason": "正文已存在但校验未通过："
+            + "；".join(val_problems[:3])
+            + "。请结合简报第 2 节与校验报告定向修订。",
         }
     else:
         next_action = {

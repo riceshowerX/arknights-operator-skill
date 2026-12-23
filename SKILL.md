@@ -3,14 +3,14 @@ name: create-operator
 description: "Distill an Arknights operator into an AI character Skill (Knowledge + Layer 0-5 Persona) using the unified Python pipeline and evidence briefs, then write, validate and refine persona.md and knowledge.md, or evolve and correct an existing operator Skill. Use when the user wants to create, generate, distill or build an Arknights operator character Skill, mentions /create-operator or creating a character skill from Arknights lore, or asks to add new lore, correct how an operator speaks, back up or roll back an operator Skill. | 将明日方舟干员/角色蒸馏为可挂载的角色 Skill（知识库 + 分层人格 + 原声证据校验）；当用户说创建/生成/蒸馏明日方舟角色 Skill、想做一个 XX 的干员 Skill、给已有角色追加剧情资料、纠正角色说话方式（「她不会这样」）或回滚角色版本时使用。"
 allowed-tools: Read, Write, Edit, Bash
 metadata:
-  version: "3.9.0"
+  version: "3.9.1"
   argument-hint: "[operator-name-or-slug]"
   user-invocable: "true"
 ---
 
 > **Language / 语言**: 根据用户第一条消息的语言回复（中文用户用中文，英文用户用英文），全流程保持一致。
 
-# 明日方舟角色 Skill 创建器（v3.9.0 · 单主干工作流）
+# 明日方舟角色 Skill 创建器（v3.9.1 · 单主干工作流）
 
 ## 核心分工（最重要）
 

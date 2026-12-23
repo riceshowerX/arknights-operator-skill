@@ -713,14 +713,25 @@ def merge_relationships(all_rels: list[dict], operator_db: dict | None = None) -
     """
     edge_map: defaultdict = defaultdict(lambda: {"sources": [], "contexts": [], "confidences": []})
 
+    if not isinstance(all_rels, list):
+        all_rels = []
     for rel in all_rels:
-        key = (rel["from"], rel["to"], rel["type"])
+        if not isinstance(rel, dict):
+            continue
+        frm, to, rtype = rel.get("from"), rel.get("to"), rel.get("type")
+        if not (isinstance(frm, str) and frm and isinstance(to, str) and to and isinstance(rtype, str) and rtype):
+            continue
+        key = (frm, to, rtype)
         entry = edge_map[key]
-        if rel["source"] not in entry["sources"]:
-            entry["sources"].append(rel["source"])
-        if rel.get("context") and rel["context"] not in entry["contexts"]:
-            entry["contexts"].append(rel["context"])
-        entry["confidences"].append(rel["confidence"])
+        src = rel.get("source")
+        src = src if isinstance(src, str) and src else "unknown"
+        if src not in entry["sources"]:
+            entry["sources"].append(src)
+        ctx_text = rel.get("context")
+        if isinstance(ctx_text, str) and ctx_text and ctx_text not in entry["contexts"]:
+            entry["contexts"].append(ctx_text)
+        conf_val = rel.get("confidence", "low")
+        entry["confidences"].append(conf_val if isinstance(conf_val, str) else "low")
 
     node_names = set()
     for key in edge_map:
@@ -728,9 +739,10 @@ def merge_relationships(all_rels: list[dict], operator_db: dict | None = None) -
         node_names.add(key[1])
 
     nodes = []
-    db = operator_db or _OPERATOR_DB_BUILTIN
+    db = operator_db if isinstance(operator_db, dict) and operator_db else _OPERATOR_DB_BUILTIN
     for name in sorted(node_names):
-        info = db.get(name, {})
+        raw_info = db.get(name, {})
+        info = raw_info if isinstance(raw_info, dict) else {}
         nodes.append(
             {
                 "name": name,
@@ -835,13 +847,24 @@ def enrich_edges_with_strength(
         "依赖",
     }
 
-    for edge in graph.get("edges", []):
+    if not isinstance(graph, dict):
+        return {}
+    raw_edges = graph.get("edges", [])
+    if not isinstance(raw_edges, list):
+        return graph
+    if not isinstance(all_texts, list):
+        all_texts = []
+    for edge in raw_edges:
+        if not isinstance(edge, dict):
+            continue
         # 推断边（dialogue/mention）已带按证据条数计算的 strength，
         # 文本共现口径对它们不适用（对话对象常是元数据，不在行文本里）
         if "strength" in edge:
             continue
-        from_name = edge["from"]
-        to_name = edge["to"]
+        from_name = edge.get("from")
+        to_name = edge.get("to")
+        if not isinstance(from_name, str) or not isinstance(to_name, str) or not from_name or not to_name:
+            continue
 
         # 统计共现次数和情感词
         co_count = 0
@@ -849,6 +872,8 @@ def enrich_edges_with_strength(
         dialogue_count = 0
 
         for text in all_texts:
+            if not isinstance(text, str):
+                continue
             has_from = from_name in text
             has_to = to_name in text
             if has_from and has_to:
@@ -878,27 +903,56 @@ def detect_relationship_evolution(
     - delta：强度变化量
     - 各时期强度值
     """
-    if len(phase_graphs) < 2:
+    if not isinstance(phase_graphs, dict) or len(phase_graphs) < 2:
         return []
 
-    # 按时序排列时期
-    phases_sorted = [p for p in phase_order if p in phase_graphs] if phase_order else sorted(phase_graphs.keys())
+    # 按时序排列时期（只排字符串键，避免混合类型 sorted 抛 TypeError）
+    str_phases = {k for k in phase_graphs if isinstance(k, str)}
+    if isinstance(phase_order, list):
+        phases_sorted = [p for p in phase_order if isinstance(p, str) and p in str_phases]
+    else:
+        phases_sorted = sorted(str_phases)
+    if not phases_sorted:
+        return []
 
     # 收集所有边
     all_edge_keys: set[tuple[str, str, str]] = set()
     for graph in phase_graphs.values():
-        for edge in graph.get("edges", []):
-            all_edge_keys.add((edge["from"], edge["to"], edge["type"]))
+        if not isinstance(graph, dict):
+            continue
+        raw_edges = graph.get("edges", [])
+        if not isinstance(raw_edges, list):
+            continue
+        for edge in raw_edges:
+            if not isinstance(edge, dict):
+                continue
+            ef, et, ety = edge.get("from"), edge.get("to"), edge.get("type")
+            if isinstance(ef, str) and ef and isinstance(et, str) and et and isinstance(ety, str) and ety:
+                all_edge_keys.add((ef, et, ety))
 
     evolutions: list[dict] = []
 
     for from_name, to_name, rel_type in sorted(all_edge_keys):
         phase_strengths: dict[str, float] = {}
         for phase in phases_sorted:
-            graph = phase_graphs[phase]
-            for edge in graph.get("edges", []):
-                if edge["from"] == from_name and edge["to"] == to_name and edge["type"] == rel_type:
-                    phase_strengths[phase] = edge.get("strength", 0.0)
+            pg_item = phase_graphs.get(phase)
+            pg_dict = pg_item if isinstance(pg_item, dict) else {}
+            p_edges = pg_dict.get("edges", [])
+            if not isinstance(p_edges, list):
+                continue
+            for edge in p_edges:
+                if (
+                    isinstance(edge, dict)
+                    and edge.get("from") == from_name
+                    and edge.get("to") == to_name
+                    and edge.get("type") == rel_type
+                ):
+                    raw_s = edge.get("strength", 0.0)
+                    phase_strengths[phase] = (
+                        float(raw_s)
+                        if isinstance(raw_s, (int, float)) and raw_s == raw_s and abs(raw_s) != float("inf")
+                        else 0.0
+                    )
                     break
 
         if len(phase_strengths) < 2:
@@ -1055,17 +1109,24 @@ def _infer_line_relations(
     # 预扫描：每个非归档行的提及实体、参与方、对话对象
     # 元素：(line_id, phase, text, mentioned, others, interlocutor)
     line_infos: list[tuple[str, str, str, set[str], set[str], str | None]] = []
+    if not isinstance(lines, list):
+        lines = []
     for idx, line in enumerate(lines):
-        if line.get("source") == "archive":
+        if not isinstance(line, dict) or line.get("source") == "archive":
             continue
         text = line.get("text", "")
-        if not text:
+        if not isinstance(text, str) or not text:
             continue
-        phase = line.get("context", {}).get("phase", "unknown")
+        raw_ctx = line.get("context")
+        ctx = raw_ctx if isinstance(raw_ctx, dict) else {}
+        raw_phase = ctx.get("phase", "unknown")
+        phase = raw_phase if isinstance(raw_phase, str) and raw_phase else "unknown"
         line_id = line.get("id") or f"L{idx:03d}"
+        if not isinstance(line_id, str):
+            line_id = str(line_id)
 
         mentioned = set(extract_entities(text, db, aliases))
-        interlocutor = _resolve_interlocutor(line.get("context", {}).get("interlocutor"), db, aliases)
+        interlocutor = _resolve_interlocutor(ctx.get("interlocutor"), db, aliases)
 
         others: set[str] = set(mentioned)
         if interlocutor:
@@ -1163,25 +1224,37 @@ def generate_contextual_relationships(
     按 period 分片提取关系，计算跨时期关系演变，
     结果回写 context.json 的 annotated_relations。
     """
-    db = operator_db or _OPERATOR_DB_BUILTIN
-    aliases = alias_map or _ALIAS_MAP_BUILTIN
+    if not isinstance(context, dict):
+        context = {}
+    db = operator_db if isinstance(operator_db, dict) and operator_db else _OPERATOR_DB_BUILTIN
+    aliases = alias_map if isinstance(alias_map, dict) and alias_map else _ALIAS_MAP_BUILTIN
 
-    lines = context.get("annotated_lines", [])
-    character = normalize_name(context.get("character", "unknown"), db, aliases) or context.get("character", "unknown")
+    raw_lines = context.get("annotated_lines", [])
+    lines = raw_lines if isinstance(raw_lines, list) else []
+    raw_char = context.get("character", "unknown")
+    raw_char_str = raw_char if isinstance(raw_char, str) and raw_char else "unknown"
+    character = normalize_name(raw_char_str, db, aliases) or raw_char_str
 
     # 按时期分组文本
     phase_texts: dict[str, list[str]] = defaultdict(list)
     for line in lines:
-        phase = line.get("context", {}).get("phase", "unknown")
+        if not isinstance(line, dict) or line.get("source") == "archive":
+            continue
+        raw_ctx = line.get("context")
+        ctx = raw_ctx if isinstance(raw_ctx, dict) else {}
+        raw_ph = ctx.get("phase", "unknown")
+        phase = raw_ph if isinstance(raw_ph, str) and raw_ph else "unknown"
         text = line.get("text", "")
-        if text and line.get("source") != "archive":
+        if isinstance(text, str) and text:
             phase_texts[phase].append(text)
 
     # 全局文本（所有非档案行）
     all_texts = []
     for line in lines:
-        if line.get("source") != "archive":
-            all_texts.append(line.get("text", ""))
+        if not isinstance(line, dict) or line.get("source") == "archive":
+            continue
+        t = line.get("text", "")
+        all_texts.append(t if isinstance(t, str) else "")
 
     # 行级推断（dialogue / mention）：修复「真实数据 0 召回」——
     # 旧实现只认关键词共现，而角色自己的台词极少同时包含两个名字和关系词
@@ -1327,19 +1400,20 @@ def compute_relation_trajectories(
     - 强化：后期置信度提升
     - 转变：关系类型发生变化
     """
-    if len(phase_graphs) < 2:
+    if not isinstance(phase_graphs, dict) or len(phase_graphs) < 2:
         return []
 
-    trajectories = []
+    trajectories: list[dict[str, Any]] = []
 
     # 按时序排列时期（而非字母序）
     # 使用 constants.PHASE_ORDER 的预定义时间顺序，未知时期排在最后
+    str_phases = {k for k in phase_graphs if isinstance(k, str)}
     phases_sorted = []
     for p in PHASE_ORDER:
-        if p in phase_graphs:
+        if p in str_phases:
             phases_sorted.append(p)
     # 添加未在预定义顺序中的时期
-    for p in sorted(phase_graphs.keys()):
+    for p in sorted(str_phases):
         if p not in phases_sorted:
             phases_sorted.append(p)
 
@@ -1347,10 +1421,15 @@ def compute_relation_trajectories(
     earliest_phase = phases_sorted[0] if phases_sorted else ""
 
     # 收集所有边的全局信息
-    global_edges = {}
-    for edge in global_graph.get("edges", []):
-        key = (edge["from"], edge["to"], edge["type"])
-        global_edges[key] = edge
+    global_edges: dict = {}
+    g_raw_edges = global_graph.get("edges", []) if isinstance(global_graph, dict) else []
+    if isinstance(g_raw_edges, list):
+        for edge in g_raw_edges:
+            if not isinstance(edge, dict):
+                continue
+            ef, et, ety = edge.get("from"), edge.get("to"), edge.get("type")
+            if isinstance(ef, str) and ef and isinstance(et, str) and et and isinstance(ety, str) and ety:
+                global_edges[(ef, et, ety)] = edge
 
     # 对每条全局边，检查在各时期的表现
     for key, _global_edge in global_edges.items():
@@ -1359,13 +1438,23 @@ def compute_relation_trajectories(
         # 收集该关系在各时期的出现情况
         phase_presence: dict[str, dict[str, Any]] = {}
         for phase in phases_sorted:
-            graph = phase_graphs[phase]
+            pg_item = phase_graphs.get(phase)
+            pg_dict = pg_item if isinstance(pg_item, dict) else {}
+            p_edges = pg_dict.get("edges", [])
+            if not isinstance(p_edges, list):
+                p_edges = []
             found = False
             confidence = None
-            for p_edge in graph.get("edges", []):
-                if p_edge["from"] == from_name and p_edge["to"] == to_name and p_edge["type"] == rel_type:
+            for p_edge in p_edges:
+                if (
+                    isinstance(p_edge, dict)
+                    and p_edge.get("from") == from_name
+                    and p_edge.get("to") == to_name
+                    and p_edge.get("type") == rel_type
+                ):
                     found = True
-                    confidence = p_edge["confidence"]
+                    raw_conf = p_edge.get("confidence")
+                    confidence = raw_conf if isinstance(raw_conf, str) else None
                     break
             phase_presence[phase] = {"found": found, "confidence": confidence}
 
@@ -1395,9 +1484,19 @@ def compute_relation_trajectories(
         # 检查关系类型转变（同一对角色，不同关系类型）
         type_changes = []
         for phase in phases_sorted:
-            graph = phase_graphs[phase]
-            for p_edge in graph.get("edges", []):
-                if p_edge["from"] == from_name and p_edge["to"] == to_name and p_edge["type"] != rel_type:
+            pg_item = phase_graphs.get(phase)
+            pg_dict = pg_item if isinstance(pg_item, dict) else {}
+            p_edges = pg_dict.get("edges", [])
+            if not isinstance(p_edges, list):
+                continue
+            for p_edge in p_edges:
+                if (
+                    isinstance(p_edge, dict)
+                    and p_edge.get("from") == from_name
+                    and p_edge.get("to") == to_name
+                    and isinstance(p_edge.get("type"), str)
+                    and p_edge.get("type") != rel_type
+                ):
                     type_changes.append((phase, p_edge["type"]))
 
         if type_changes:
@@ -1522,7 +1621,7 @@ def main():
 
         if not all_relationships:
             print("警告：未识别到任何关系", file=sys.stderr)
-            graph = {"nodes": [], "edges": []}
+            graph: dict[str, Any] = {"nodes": [], "edges": []}
         else:
             graph = merge_relationships(all_relationships, operator_db)
 

@@ -451,11 +451,16 @@ def _extract_script_dialogues(wikitext: str, character: str) -> list[dict]:
 
     格式: [name="角色名"]对话内容（直到下一个 [name= 或脚本指令）
     """
+    if not isinstance(wikitext, str):
+        return []
     results = []
-    pending_narration: list[str] = []
+    # 旁白按「所属场景起始位置」分桶缓存：
+    # 既避免 A 场景末尾环境旁白跨场景并入 B 场景第一句台词，
+    # 也不会把新场景标题之后、首句台词之前的开场旁白误清空（同名场景亦互不串扰）。
+    pending_by_scene: dict[int, list[str]] = {}
 
     # 先提取场景标题（== 标题 == 格式）
-    scene_map = {}
+    scene_map: dict[int, str] = {}
     for m in SCENE_HEADER_RE.finditer(wikitext):
         pos = m.start()
         title = m.group(1).strip()
@@ -463,6 +468,18 @@ def _extract_script_dialogues(wikitext: str, character: str) -> list[dict]:
         if not title or re.match(r"^[=\s]+$", title):
             continue
         scene_map[pos] = title
+    sorted_scenes = sorted(scene_map.items())  # 循环外只排序一次，避免每条台词重复 O(n log n) 排序
+
+    def _scene_at(position: int) -> tuple[int, str]:
+        cur_key = -1
+        cur_title = "未标注场景"
+        for scene_pos, scene_title in sorted_scenes:
+            if scene_pos <= position:
+                cur_key = scene_pos
+                cur_title = scene_title
+            else:
+                break
+        return cur_key, cur_title
 
     # 提取 [name="xxx"] 对话行
     for m in SCRIPT_DIALOGUE_RE.finditer(wikitext):
@@ -480,30 +497,22 @@ def _extract_script_dialogues(wikitext: str, character: str) -> list[dict]:
         lines = [line.strip() for line in text.split("\n") if line.strip() and line.strip() not in ("{{", "}}")]
         text = "\n".join(lines)
 
-        # PRTS 中 [name=""] 或 [name="旁白"] 表示无说话人的旁白文本，归入下一条台词的 narration
+        scene_key, current_scene = _scene_at(m.start())
+
+        # PRTS 中 [name=""] 或 [name="旁白"] 表示无说话人的旁白文本，归入同场景下一条台词的 narration
         if not raw_speaker or raw_speaker in ("旁白", "???旁白"):
             if text:
-                pending_narration.append(text)
+                pending_by_scene.setdefault(scene_key, []).append(text)
             continue
 
         if not text:
             continue
 
-        # 确定当前场景
-        pos = m.start()
-        current_scene = "未标注场景"
-        for scene_pos, scene_title in sorted(scene_map.items()):
-            if scene_pos <= pos:
-                current_scene = scene_title
-            else:
-                break
-
         # 归一化说话人名：PRTS 剧情里同一角色常带括号注释（特蕾西娅(幼年)）或
         # 用别名（魔王），不归一化会把目标角色的台词判成他人台词而整条丢弃。
         speaker = normalize_speaker_name(raw_speaker, character)
 
-        merged_narration = pending_narration + narrations
-        pending_narration = []
+        merged_narration = pending_by_scene.pop(scene_key, []) + narrations
 
         results.append(
             {
@@ -546,9 +555,11 @@ def _extract_wikitext_dialogues(wikitext: str, character: str) -> list[dict]:
             speaker = diag_match.group(1).strip()
             text = diag_match.group(2).strip()
 
-            # 提取括号内动作描写
-            narrations = NARRATION_RE.findall(text)
-            clean_text = _clean_story_wikitext(NARRATION_RE.sub("", text))
+            # 先清洗 wikitext（含内链/模板）再提取括号内动作描写，
+            # 避免 [[恢复药剂(中)]] 这类链接名里的括号被误当成角色神态旁白
+            cleaned_wiki = _clean_story_wikitext(text)
+            narrations = NARRATION_RE.findall(cleaned_wiki)
+            clean_text = NARRATION_RE.sub("", cleaned_wiki).strip()
 
             # 过滤空文本与空说话人
             if not clean_text or not speaker:
@@ -599,16 +610,16 @@ def detect_situation_type(scene: str, text: str, narration: list | str | None) -
 # 对话归属精确化（升级新增）
 # ──────────────────────────────────────────────
 
-# 常见角色别名映射
+# 非目标说话人的通用语言/称呼映射（不含特定角色的跨时期代号：
+# 「魔王 → 特蕾西娅」「维什戴尔 → W」只属于目标别名组，在 target_character 匹配时由第 2 步归一；
+# 若蒸馏其他角色时把剧情中的维什戴尔硬改成 W、把「魔王」硬改成特蕾西娅，会造成非目标角色串名污染）。
 _SPEAKER_ALIAS_MAP = {
-    "魔王": "特蕾西娅",
     "特雷西斯": "特雷西斯",
     "博士": "博士",
     "Doctor": "博士",
     "凯尔希": "凯尔希",
     "阿米娅": "阿米娅",
     "W": "W",
-    "维什戴尔": "W",
 }
 
 

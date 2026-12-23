@@ -6,6 +6,60 @@
 
 ---
 
+## [3.9.1] — 2026-12-23
+
+独立深度终审与全面加固版本。在 v3.9.0「单主干 · 证据驱动」架构之上，对全部 24 个工具模块逐一复审源码、
+运行 Fuzz 脏数据注入与 CLI 端到端攻击测试，修复 **50+ 处真实缺陷**（涵盖状态机自相矛盾、解析器误覆盖用户手写内容、
+正文/旁白污染、跨模块 `context: null` 连环崩溃、设定交叉验证单来源自证等问题），并开启 mypy `check_untyped_defs = true`。
+全量测试从 735 项扩展至 **810 项**（新增 `tests/test_audit_v391.py` 75 项离线回归测试，在修复前代码上反向验证 56 项失败），
+综合覆盖率由 72.64% 提升至 **74.73%**；`LAYER_WEIGHTS` 权重、`overall_score` 公式、内置误区 4 条 M001–M004 等核心产品契约保持不变。
+
+### Fixed
+- **流水线状态与交付一致性（`pipeline.py`）**：
+  - `collect_pipeline_status` 不再把「从未校验（缺 `persona_validation.json` / `validation.json`）」或「报告早于正文（过期）」判为 `ready`；
+  - 校验判定新增拦截：误区命中（兼容顶层列表与 `summary.misconception_warnings` 嵌套计数）、通用句式警告、`character_consistency_issues` 中 `severity == "error"` 计数、`overall_score` 为 `NaN`/`inf` 或缺失（兼容 `score` 键回退），与 `canon_checker --strict` 及 `persona_validator` 口径对齐（warning 级一致性提示不误伤）；
+  - `run_full()` 收尾与 `step_validate()` 同步上述口径：非严格模式仍保持 `run_full() -> True` 与 `status="completed"` 布尔契约，但 `meta.json` 的 `delivery_status` 如实写为 `needs_revision` 并记录 `validation_issues`（消除 meta 写 `ready` 而 `--status` 报 `needs_revision` 的自相矛盾）；`step_validate` 在严格模式下也会拦截 `persona_validation.json` 未落盘/含 `error` 的假成功。
+- **状态机目录名误判（`pipeline.py`）**：`collect_pipeline_status` 不再用输出目录名回退充当角色 slug（自定义目录名时不会把 `fetch`/`annotate`/`analyze` 产物误判为未完成）。
+- **用户手写 `SKILL.md` 保护（`skill_writer.py`）**：
+  - 修复 `force=False` 下带 UTF-8 BOM、CRLF 换行或无独占一行闭合 `---` 的残缺 frontmatter 误判触发整文件覆盖、清空用户手写前言/后记的问题；
+  - 标记重复、只有 BEGIN 或 BEGIN/END 逆序时保留用户文件原样并返回 `kept_user_custom`（`changed: False` 与原因说明，提示可用 `--force`）；统一用 `read_text_utf8` 读取（剥 BOM、统一 LF）；
+  - 新增 `_replace_frontmatter_description`：多行 YAML 折叠块（`description: >-` 等）整块替换为单行合规 `description`，不再残留孤儿续行导致 YAML 解析失败。
+- **Persona 解析器边界与评分（`persona_validator.py`）**：
+  - 支持完整 Markdown 代码围栏跟踪（`` ``` `` 与 `~~~`、可变长度围栏、围栏内不闭合标记不误闭合、反引号围栏 info string 含反引号不开启），围栏内的 `#` 注释与 `##` 示例标题不再污染 `sections` 或错误截断后续 Layer；
+  - 三级子标题别名（`### 身份差异`、`### 边界感`、`### corrections` 等）不再串切到其他层，中文别名与 `correction` 识别限定 `level <= 2`，显式 `Layer N` 标题仍任意级识别；
+  - `corrections` 逐条过滤占位词（`暂无`/`（暂无）`/`无`/`{...}`）与标题/引用行，单条正文含「暂无」二字不再清空整批真实纠错；兼容 `1、规则` 顿号后无空格列表；规则提取不再混入 `##` 标题行；
+  - `--strict` 拒绝 `NaN`/`inf` 总分绕过 60 分门禁。
+- **原声证据简报（`agent_brief.py`）**：`_clean_text` 不再把数值 `0` 吞成空字符串；`max_per_group=1` 时行为桶不再抽 2 条超上限；`max_per_group` 非整数回退安全值；NaN 置信度归零不参与比较；防串味红线改为通用约束并明确保留本角色真实共同历史（消除「巴别塔/特蕾西娅」示例误伤凯尔希等真实经历角色的问题）；自检命令补传 `--slug` 且对角色名内引号/换行做转义清理。
+- **跨模块脏数据连环崩溃修复（`context: null` 根因与下游防御）**：
+  - `speech_act_analyzer.py` 写回 `context.json` 时把非 dict 的 `context`（如 JSON `null`）规范化为 `{}`，不再因 `row.get("context") is not None` 放过而毒化下游 `relationship_graph.py`；同时加固 `classify_speech_acts`、`classify_with_context`、`detect_behavior_chains`（过滤非数值 confidence 防 `max()` 类型比较崩溃）、`detect_behavioral_patterns`、`detect_emotion_asymmetry`、`build_speech_act_profile`（修正先 `line.get("source")` 后 `isinstance` 的顺序错误）；
+  - `relationship_graph.py` 全面加固 `_infer_line_relations`（含 `context` 非 dict 时 phase/interlocutor 提取）、`generate_contextual_relationships`、`merge_relationships`、`enrich_edges_with_strength`、`detect_relationship_evolution` 与 `compute_relation_trajectories`（过滤非字符串 phase key、非数值 strength）。
+- **设定交叉验证与误区库（`canon_checker.py`）**：
+  - 收敛 `_load_builtin_misconceptions` 与 `load_misconceptions` 的重复归一化逻辑为 `_normalize_misconception_item`：`check_patterns` 传单个字符串不再被逐字拆成正则字符；`exclude_patterns` 统一归一化为纯字符串列表（兼容字符串、`[{"pattern": "..."}]` 对象数组，修复单字符串逐字排除失效与 dict 传入 `re.search` 抛 TypeError 崩溃）；内置项同样做正则安全校验兜底；
+  - 修复 `check_misconceptions` 中 `excluded` 标志跨匹配模式残留，导致前一模式被排除词豁免后后续独立违规模式被漏报的 bug；对非法正则与非 str 模式逐项容错跳过；
+  - `cross_validate` 对 `sources` 去重排序后计算 `source_count`——同一来源重复写 2 次相同说法不再伪造 `source_count=2 / confirmed / high` 绕过单来源降级为 `unverified` 的保护；过滤非 dict 声明与 `field=None` 脏项。
+- **口吻指纹与语料纯度（`dialogue_fingerprint.py`）**：
+  - `prts-json` 输入无有效 `voice_lines` 时返回 `[]`（交由 CLI 报错退出），**不再回退把第三人称百科 `archives` 档案当作第一人称语音语料**污染角色口吻指纹；
+  - `csv` 格式改用标准 `csv.reader` 解析，正确处理带引号含逗号文本（`"你好, 世界"` 保留逗号且不残留引号）与首行正文含 `label` 字样被误当表头跳过的问题；
+  - 加固 `analyze_catchphrases`、`_collect_all_metrics`（`text: null` 或非字符串安全跳过）与 `compute_shifts`（维度为 `null` 或指标非数值时安全回退）。
+- **Wikitext / Markdown / 剧情抽取（`game_data_parser.py`、`constants.py`、`story_extractor.py`）**：
+  - `clean_wikitext` 的 HTML 标签清理收窄为合法标签名模式（`</?[a-zA-Z][a-zA-Z0-9]*...>`），不再把正文「攻击力 < 3000 且防御 > 100」这类数学比较式整段当 HTML 标签删掉；
+  - 本地 Markdown 解析识别英文 `## Voice` / `## Voicelines` 小节（不再把整段语音漏入档案 archives），并过滤标准 Markdown 语音表格的表头行（`| 标签 | 文本 |` + `|---|---|`），不再把「标签/文本」当成真实台词；`clean_wikitext` 与 `extract_operator_data_from_wikitext` 兼容非字符串输入；
+  - **修复 `SCRIPT_DIALOGUE_RE` 中 `[^"]+` 不匹配空说话人导致的死代码 bug**：改为 `[^"]*` 后，PRTS 最常见的空名旁白 `[name=""]...` 能真正进入原本写好的 `not raw_speaker` 旁白分支，归入下一条台词的 `narration`；
+  - `_extract_script_dialogues` 旁白改为**按场景分桶**挂载：既不再把上一场景结尾旁白串入下一场景第一句台词，也保留新场景标题之后、第一句台词之前的开场旁白；`_extract_wikitext_dialogues` 先清理 Wikitext 再提旁白，内链 `[[恢复药剂(中)]]` 括号不再被误提为旁白；
+  - `normalize_speaker_name` 移除全局 `_SPEAKER_ALIAS_MAP` 中跨时期代号硬映射（`魔王→特蕾西娅`、`维什戴尔→W`），非目标角色台词里提到「维什戴尔」不再被强行改成 `W`（目标角色自身的特定别名归一逻辑仍保留）。
+- **语境标注（`context_annotator.py`）**：`annotate_voice_line` 对非字符串 `label`/`title`/`text` 安全处理（不再产生 `"None"` 文本或 `in` 判断 TypeError）；档案为 `None` 或空字符串时直接跳过（修前会把字符串 `"None"` 写入角色档案语料）；`build_context_json` 与 `_review_low_confidence_lines` 对非 list 语料、`context: null`、EOF/None 输入做完整容错。
+- **时间切片与语义匹配（`temporal_slicer.py`、`semantic_matcher.py`）**：`compute_slice_metrics`、`compare_metrics`、`detect_emotion_arc`、`temporal_rule_eligibility` 全面防御 `None`/非有限数值输入；`_tokenize(None)` 安全返回 `[]`；`SemanticMatcher.search` 对非法 `top_k` 抛清晰 `ValueError`（保持 `top_k=0` 返回 `[]`、负数抛 `ValueError` 原契约），对后端返回的 NaN/非数值相似度安全归零排序。
+- **基础设施（`shared_utils.py`）**：`validate_slug` 对非字符串抛 `ValueError` 并拒绝 Windows 保留设备名（`con`/`prn`/`aux`/`nul`/`com1-9`/`lpt1-9`，不区分大小写，短 slug 如 `w` 不受影响）；`split_sentences` 兼容 `None` 与非字符串；`atomic_write_text` / `atomic_write_json` 对孤立 UTF-16 代理项（lone surrogates）自动转义为字面 `\uXXXX` 落盘（修复落盘抛 `UnicodeEncodeError` 留下半截临时文件的问题）；`analyze_regex_safety` 与 `safe_compile_regex` 防御非字符串与空白正则输入。
+
+### Changed
+- **`pyproject.toml`**：`[tool.mypy]` 新增 `check_untyped_defs = true`，将静态类型检查扩展到函数体内部未标注类型的局部变量推导，本轮据此额外排查修复了十余处潜在类型收窄不一致问题。
+- 依赖约束不变：核心运行时仍为**零第三方依赖**（`dependencies = []`），`requires-python = ">=3.10"` 不变，拼音 slug 使用内置 `_pinyin_chars.py` 纯 Python 映射（不依赖 `pypinyin`），`pypinyin` 仍为可选 extra。
+
+### Added
+- **`tests/test_audit_v391.py`**：新增 75 项纯离线、零可选依赖回归测试，覆盖上述全部修复点（并验证 `run_full` 非严格收尾 meta 同步、`speech_act_analyzer` CLI 对 `context: null` 的写回修复、`persona_validator --strict` 对 NaN 分数的拒绝等端到端行为）。
+
+---
+
 ## [3.9.0] — 2026-12-23
 
 架构收敛重构版本（主题：**「单主干 · 证据驱动」**）。在保持核心评分权重与零运行时依赖不变的前提下，

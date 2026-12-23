@@ -21,6 +21,7 @@ import math
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 # 确保 tools 目录在 import 路径中
 _TOOLS_DIR = Path(__file__).parent
@@ -72,7 +73,7 @@ def build_slices(context: dict) -> dict[str, list[dict]]:
 
 def compute_slice_metrics(lines: list[dict]) -> dict:
     """计算单个切片的量化指标"""
-    if not lines:
+    if not isinstance(lines, list) or not lines:
         return {"line_count": 0}
 
     valid_lines = [ln for ln in lines if isinstance(ln, dict)]
@@ -157,6 +158,15 @@ def compute_slice_metrics(lines: list[dict]) -> dict:
 # ──────────────────────────────────────────────
 
 
+def _safe_metric_num(val: Any) -> int | float:
+    """返回有限 int/float（保留原数值类型），非数值/NaN/Inf 回退 0。"""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return 0
+    if val != val or abs(val) == float("inf"):
+        return 0
+    return val
+
+
 def compare_metrics(
     baseline: dict,
     comparison: dict,
@@ -189,8 +199,20 @@ def compare_metrics(
         显著差异列表。顺序固定（三个连续指标在前，话语行为项按 type 字典序），
         因此在任意 ``PYTHONHASHSEED`` 下同一输入输出顺序一致。
     """
+    if not isinstance(baseline, dict) or not isinstance(comparison, dict):
+        return []
+
+    def _raw_list(source: Any, key: str) -> list[float]:
+        if not isinstance(source, dict):
+            return []
+        raw = source.get(key)
+        if not isinstance(raw, list):
+            return []
+        return [float(x) for x in raw if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x]
+
     insufficient_sample = (
-        baseline.get("line_count", 0) < MIN_SAMPLE_SIZE or comparison.get("line_count", 0) < MIN_SAMPLE_SIZE
+        _safe_metric_num(baseline.get("line_count", 0)) < MIN_SAMPLE_SIZE
+        or _safe_metric_num(comparison.get("line_count", 0)) < MIN_SAMPLE_SIZE
     )
 
     diffs: list[dict] = []
@@ -235,8 +257,8 @@ def compare_metrics(
         return item
 
     # 句式长度偏移
-    b_avg = baseline.get("avg_sentence_length", 0)
-    c_avg = comparison.get("avg_sentence_length", 0)
+    b_avg = _safe_metric_num(baseline.get("avg_sentence_length", 0))
+    c_avg = _safe_metric_num(comparison.get("avg_sentence_length", 0))
     if b_avg > 0 and abs(c_avg - b_avg) / b_avg > 0.25:
         direction = "偏短" if c_avg < b_avg else "偏长"
         diffs.append(
@@ -244,15 +266,15 @@ def compare_metrics(
                 "avg_sentence_length",
                 b_avg,
                 c_avg,
-                (base_values or {}).get("sentence_lengths", []),
-                (comp_values or {}).get("sentence_lengths", []),
+                _raw_list(base_values, "sentence_lengths"),
+                _raw_list(comp_values, "sentence_lengths"),
                 f"句式{direction}（{b_avg}→{c_avg}字）",
             )
         )
 
     # 省略号频率偏移
-    b_ell = baseline.get("ellipsis_pct", 0)
-    c_ell = comparison.get("ellipsis_pct", 0)
+    b_ell = _safe_metric_num(baseline.get("ellipsis_pct", 0))
+    c_ell = _safe_metric_num(comparison.get("ellipsis_pct", 0))
     if b_ell > 0 and abs(c_ell - b_ell) / b_ell > 0.3:
         direction = "增多" if c_ell > b_ell else "减少"
         diffs.append(
@@ -267,8 +289,8 @@ def compare_metrics(
         )
 
     # 否定句频率偏移
-    b_neg = baseline.get("negation_pct", 0)
-    c_neg = comparison.get("negation_pct", 0)
+    b_neg = _safe_metric_num(baseline.get("negation_pct", 0))
+    c_neg = _safe_metric_num(comparison.get("negation_pct", 0))
     if b_neg > 0 and abs(c_neg - b_neg) / b_neg > 0.3:
         direction = "增多" if c_neg > b_neg else "减少"
         diffs.append(
@@ -287,8 +309,16 @@ def compare_metrics(
     c_raw = comparison.get("speech_act_distribution")
     b_acts: dict = b_raw if isinstance(b_raw, dict) else {}
     c_acts: dict = c_raw if isinstance(c_raw, dict) else {}
-    b_acts = {k: v for k, v in b_acts.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-    c_acts = {k: v for k, v in c_acts.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    b_acts = {
+        k: v
+        for k, v in b_acts.items()
+        if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+    }
+    c_acts = {
+        k: v
+        for k, v in c_acts.items()
+        if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+    }
     b_total = sum(b_acts.values()) or 1
     c_total = sum(c_acts.values()) or 1
 
@@ -532,6 +562,10 @@ def detect_emotion_arc(
     # PHASE_ORDER 定义），所以这里必须能退化：timeline 为空时按 PHASE_ORDER 排，
     # 否则 slice_metrics 里明明有切片，ordered_phases 却是空的，
     # 会输出「仅有 0 个时期」这种自相矛盾的理由。
+    if not isinstance(slice_metrics, dict):
+        slice_metrics = {}
+    if not isinstance(timeline, list):
+        timeline = []
     ordered_phases = _order_phases(slice_metrics, timeline)
 
     if len(ordered_phases) < 3:
@@ -546,10 +580,11 @@ def detect_emotion_arc(
     phase_details: list[dict] = []
 
     for phase in ordered_phases:
-        m = slice_metrics[phase]
-        ellipsis = m.get("ellipsis_pct", 0)
-        negation = m.get("negation_pct", 0)
-        exclamation = m.get("exclamation_pct", 0)
+        raw_m = slice_metrics.get(phase)
+        m = raw_m if isinstance(raw_m, dict) else {}
+        ellipsis = _safe_metric_num(m.get("ellipsis_pct", 0))
+        negation = _safe_metric_num(m.get("negation_pct", 0))
+        exclamation = _safe_metric_num(m.get("exclamation_pct", 0))
 
         # 情感沉重度得分（越高越沉重/克制）
         heaviness = ellipsis * 0.5 + negation * 0.3 - exclamation * 0.2
@@ -620,7 +655,7 @@ MAX_LOW_CONFIDENCE_RATIO = 0.5
 
 def _low_confidence_ratio(lines: list[dict]) -> float:
     """切片内时期置信度为 low/unknown 的行占比（无该字段时视为可信）。"""
-    if not lines:
+    if not isinstance(lines, list) or not lines:
         return 0.0
     low = 0
     for line in lines:
@@ -638,7 +673,10 @@ def temporal_rule_eligibility(slices: dict[str, list[dict]]) -> dict[str, dict]:
     条件：样本量 ≥ MIN_RULE_SAMPLE_SIZE 且低置信占比 ≤ MAX_LOW_CONFIDENCE_RATIO。
     """
     eligibility: dict[str, dict] = {}
-    for phase, lines in slices.items():
+    if not isinstance(slices, dict):
+        return eligibility
+    for phase, raw_lines in slices.items():
+        lines = raw_lines if isinstance(raw_lines, list) else []
         ratio = _low_confidence_ratio(lines)
         reason = ""
         if len(lines) < MIN_RULE_SAMPLE_SIZE:
@@ -825,7 +863,8 @@ def main():
     for line in raw_ann if isinstance(raw_ann, list) else []:
         if not isinstance(line, dict) or line.get("source") == "archive":
             continue
-        ctx = line.get("context") if isinstance(line.get("context"), dict) else {}
+        raw_ctx = line.get("context")
+        ctx = raw_ctx if isinstance(raw_ctx, dict) else {}
         scope = str(ctx.get("phase_scope", "line"))
         scope_counts[scope] = scope_counts.get(scope, 0) + 1
     corpus_only = scope_counts.get("corpus", 0) + scope_counts.get("prior", 0)

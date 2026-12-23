@@ -273,8 +273,10 @@ def annotate_voice_line(
         profile: 角色级时期档案（档案时间线），用于语料归属兜底
     """
     # game_data_parser 输出字段名为 "label"，兼容旧格式 "title"
-    title = line.get("label") or line.get("title", "")
-    text = line.get("text", "")
+    raw_title = line.get("label") or line.get("title") or ""
+    title = raw_title if isinstance(raw_title, str) else str(raw_title)
+    raw_text = line.get("text")
+    text = raw_text if isinstance(raw_text, str) else ("" if raw_text is None else str(raw_text))
 
     # 推断对话对象：标题映射优先（长键优先防前缀抢占），标题已显式映射为 None 时不回退内容
     interlocutor = None
@@ -572,17 +574,22 @@ def _review_low_confidence_lines(
     """
 
     def _confidence_of(line: dict[str, Any]) -> str:
-        ctx = line.get("context", {})
+        raw_ctx = line.get("context")
+        ctx = raw_ctx if isinstance(raw_ctx, dict) else {}
         return str(ctx.get("phase_confidence") or line.get("_inference_confidence") or "unknown")
 
     def _scope_of(line: dict[str, Any]) -> str:
-        ctx = line.get("context", {})
+        raw_ctx = line.get("context")
+        ctx = raw_ctx if isinstance(raw_ctx, dict) else {}
         return str(ctx.get("phase_scope") or line.get("_inference_scope") or "line")
 
+    if not isinstance(annotated_lines, list):
+        return 0
     pending = [
         line
         for line in annotated_lines
-        if line.get("source") != "archive"
+        if isinstance(line, dict)
+        and line.get("source") != "archive"
         and (_confidence_of(line) in ("low", "unknown") or _scope_of(line) == "corpus")
     ]
     if pending:
@@ -594,7 +601,11 @@ def _review_low_confidence_lines(
     changed = 0
     total = len(pending)
     for idx, line in enumerate(pending, start=1):
-        ctx = line.get("context", {})
+        raw_ctx = line.get("context")
+        if not isinstance(raw_ctx, dict):
+            raw_ctx = {}
+            line["context"] = raw_ctx
+        ctx = raw_ctx
         prompt = (
             f"[{idx}/{total}] [{line.get('id', '?')}] {line.get('source')} | "
             f"{line.get('source_detail') or ''} | {str(line.get('text', ''))[:40]}\n"
@@ -603,7 +614,7 @@ def _review_low_confidence_lines(
             "输入新时期（回车保留 / q 结束）: "
         )
         try:
-            answer = input_fn(prompt).strip()
+            answer = str(input_fn(prompt) or "").strip()
         except EOFError:
             break
         if answer.lower() == "q":
@@ -753,7 +764,10 @@ def build_context_json(
 
     # 2. 标注剧情对话
     story_idx = 0
-    for story_data in story_data_list:
+    safe_story_list = story_data_list if isinstance(story_data_list, list) else []
+    for story_data in safe_story_list:
+        if not isinstance(story_data, list):
+            continue
         for line in story_data:
             if isinstance(line, dict) and line.get("is_target"):
                 result = annotate_story_line(line, story_idx, default_phase, phase_profile)
@@ -768,11 +782,18 @@ def build_context_json(
                 )
                 story_idx += 1
 
-    # 3. 标注档案段落
+    # 3. 标注档案段落（跳过 None / 空白等非文本项，避免把字符串 "None" 当作角色档案污染语料）
     for i, archive in enumerate(archive_list):
-        text = archive.get("text", "") if isinstance(archive, dict) else str(archive)
+        if archive is None:
+            continue
+        if isinstance(archive, dict):
+            raw_t = archive.get("text")
+            text = raw_t if isinstance(raw_t, str) else ("" if raw_t is None else str(raw_t))
+        else:
+            text = str(archive)
+        text = text.strip()
         if text:
-            annotated_lines.append(annotate_archive_text(str(text), i))
+            annotated_lines.append(annotate_archive_text(text, i))
 
     # 2b. 交互式复核（仅 --interactive 传入时由 CLI 调用；此处不读取 stdin）
     if interactive:

@@ -26,7 +26,7 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
-from typing import cast
+from typing import Any
 
 # 确保 tools 目录在 import 路径中，支持从任意位置运行
 _TOOLS_DIR = Path(__file__).parent
@@ -152,6 +152,55 @@ GENERIC_MISCONCEPTION_PATTERNS = [
 ]
 
 
+def _normalize_misconception_item(item: Any, default_id: str = "unknown") -> dict | None:
+    """归一化单条误解定义（内置库与自定义库共用，消除重复代码漂移）。
+
+    - ``check_patterns`` 兼容单字符串（自动包成单元素列表，避免 ``for p in str`` 逐字符拆成正则）
+      或列表；元素支持非空字符串或含非空 ``pattern`` 字符串的 dict，其余忽略。
+    - ``exclude_patterns`` 统一归一化为**纯字符串列表**（兼容单字符串 / 字符串数组 /
+      ``[{"pattern": ...}]`` 数组），避免单字符串被逐字遍历导致排除失效或 dict 使 ``re.search`` 崩溃。
+    - 对归一化后的两类模式统一跑正则安全检查（非法正则或 ReDoS 风险抛 ``ValueError`` 由调用方跳过）。
+    """
+    if not isinstance(item, dict) or item.get("id") is None:
+        return None
+    item_id = str(item["id"]).strip() or default_id
+
+    raw_patterns = item.get("check_patterns", [])
+    if isinstance(raw_patterns, str):
+        raw_patterns = [raw_patterns]
+    elif not isinstance(raw_patterns, list):
+        raw_patterns = []
+    norm_patterns: list[dict[str, str]] = []
+    for p in raw_patterns:
+        if isinstance(p, str) and p:
+            norm_patterns.append({"pattern": p, "warning": f"匹配到误解模式: {p}"})
+        elif isinstance(p, dict) and isinstance(p.get("pattern"), str) and p["pattern"]:
+            raw_warn = p.get("warning")
+            warn = raw_warn if isinstance(raw_warn, str) and raw_warn else f"匹配到误解模式: {p['pattern']}"
+            norm_patterns.append({"pattern": p["pattern"], "warning": warn})
+
+    raw_excludes = item.get("exclude_patterns", [])
+    if isinstance(raw_excludes, str):
+        raw_excludes = [raw_excludes]
+    elif not isinstance(raw_excludes, list):
+        raw_excludes = []
+    norm_excludes: list[str] = []
+    for ep in raw_excludes:
+        cand = ep.get("pattern") if isinstance(ep, dict) else ep
+        if isinstance(cand, str) and cand and cand not in norm_excludes:
+            norm_excludes.append(cand)
+
+    _validate_all_patterns_safety(norm_patterns, norm_excludes, item_id)
+
+    return {
+        "id": item_id,
+        "wrong": str(item.get("wrong") or ""),
+        "correct": str(item.get("correct") or ""),
+        "check_patterns": norm_patterns,
+        "exclude_patterns": norm_excludes,
+    }
+
+
 def _load_builtin_misconceptions() -> list[dict]:
     """从资产目录的 misconceptions.json 加载内置误解库，失败则返回空列表"""
     json_path = assets.data_file("misconceptions.json")
@@ -164,34 +213,15 @@ def _load_builtin_misconceptions() -> list[dict]:
         logger.warning("内置误解库格式错误（应为 JSON 数组）%s，忽略", json_path)
         return []
 
-    # 归一化格式
     result = []
     for item in raw:
-        if not isinstance(item, dict) or "id" not in item:
-            continue
-        patterns = item.get("check_patterns", [])
-        excludes = item.get("exclude_patterns", [])
-        norm_patterns = []
-        for p in patterns:
-            if isinstance(p, str):
-                norm_patterns.append({"pattern": p, "warning": f"匹配到误解模式: {p}"})
-            elif isinstance(p, dict) and "pattern" in p:
-                norm_patterns.append(p)
-        # 安全检查：同时验证 check_patterns 和 exclude_patterns
         try:
-            _validate_all_patterns_safety(norm_patterns, excludes, item.get("id", "builtin"))
+            normalized = _normalize_misconception_item(item, default_id="builtin")
         except ValueError as e:
-            logger.warning("内置误解项 %s 的正则不安全，已跳过: %s", item.get("id"), e)
+            logger.warning("内置误解项正则不安全，已跳过: %s", e)
             continue
-        result.append(
-            {
-                "id": item["id"],
-                "wrong": item.get("wrong", ""),
-                "correct": item.get("correct", ""),
-                "check_patterns": norm_patterns,
-                "exclude_patterns": excludes,
-            }
-        )
+        if normalized is not None:
+            result.append(normalized)
     return result
 
 
@@ -236,37 +266,17 @@ def load_misconceptions(filepath: str | None = None) -> list[dict]:
         print(f"警告：误解库文件应为 JSON 数组 {filepath}，使用内置误解库", file=sys.stderr)
         return BUILTIN_MISCONCEPTIONS
 
-    # 归一化格式：字符串 → 对象
+    # 归一化格式：字符串 → 对象；排除词统一为字符串列表；正则安全校验
     normalized = []
     for item in custom:
-        if not isinstance(item, dict) or "id" not in item:
-            continue
-
-        patterns = item.get("check_patterns", [])
-        excludes = item.get("exclude_patterns", [])
-        norm_patterns = []
-        for p in patterns:
-            if isinstance(p, str):
-                norm_patterns.append({"pattern": p, "warning": f"匹配到误解模式: {p}"})
-            elif isinstance(p, dict) and "pattern" in p:
-                norm_patterns.append(p)
-
-        # 安全检查：同时验证 check_patterns 和 exclude_patterns
         try:
-            _validate_all_patterns_safety(norm_patterns, excludes, item.get("id", "unknown"))
+            norm_item = _normalize_misconception_item(item, default_id="custom")
         except ValueError as e:
-            print(f"警告：误解项 {item.get('id')} 的正则不安全，已跳过: {e}", file=sys.stderr)
+            item_id = item.get("id") if isinstance(item, dict) else "?"
+            print(f"警告：误解项 {item_id} 的正则不安全，已跳过: {e}", file=sys.stderr)
             continue
-
-        normalized.append(
-            {
-                "id": item["id"],
-                "wrong": item.get("wrong", ""),
-                "correct": item.get("correct", ""),
-                "check_patterns": norm_patterns,
-                "exclude_patterns": excludes,
-            }
-        )
+        if norm_item is not None:
+            normalized.append(norm_item)
 
     # 合并：内置 + 自定义
     builtin_ids = {m["id"] for m in BUILTIN_MISCONCEPTIONS}
@@ -404,29 +414,62 @@ def check_misconceptions(
 
     返回: [{"misconception_id": "M001", "matched_pattern": "...", "warning": "...", "source": "xxx"}, ...]
     """
+    text = text if isinstance(text, str) else str(text or "")
     if misconceptions is None:
         misconceptions = BUILTIN_MISCONCEPTIONS
+    if not isinstance(misconceptions, list):
+        return []
 
     warnings = []
 
     for m in misconceptions:
-        excluded = False
+        if not isinstance(m, dict):
+            continue
+        raw_patterns = m.get("check_patterns")
+        if isinstance(raw_patterns, str):
+            raw_patterns = [{"pattern": raw_patterns, "warning": f"匹配到误解模式: {raw_patterns}"}]
+        if not isinstance(raw_patterns, list):
+            continue
+        raw_excludes = m.get("exclude_patterns") or []
+        if isinstance(raw_excludes, str):
+            raw_excludes = [raw_excludes]
+        if not isinstance(raw_excludes, list):
+            raw_excludes = []
 
-        for cp in m["check_patterns"]:
-            pattern = cp["pattern"] if isinstance(cp, dict) else cp
+        for cp in raw_patterns:
+            pattern = cp.get("pattern") if isinstance(cp, dict) else cp
+            if not isinstance(pattern, str) or not pattern:
+                continue
             warning_text = cp.get("warning", "") if isinstance(cp, dict) else f"匹配到误解模式: {pattern}"
+            if not isinstance(warning_text, str):
+                warning_text = f"匹配到误解模式: {pattern}"
 
-            match = re.search(cast(str, pattern), text)
+            try:
+                match = re.search(pattern, text)
+            except (re.error, TypeError, ValueError):
+                continue
             if not match:
                 continue
+
+            # excluded 必须在每个匹配模式内部独立重置：
+            # 否则第 1 个模式被排除后残留的 True 会误跳过同一误区的后续模式（漏报）
+            excluded = False
 
             # 在匹配点附近检查排除模式（±200 字符上下文）
             ctx_start = max(0, match.start() - 200)
             ctx_end = min(len(text), match.end() + 200)
             surrounding_text = text[ctx_start:ctx_end]
 
-            for exc_pat in m.get("exclude_patterns", []):
-                if re.search(cast(str, exc_pat), surrounding_text):
+            for exc_pat in raw_excludes:
+                if isinstance(exc_pat, dict):
+                    exc_pat = exc_pat.get("pattern")
+                if not isinstance(exc_pat, str) or not exc_pat:
+                    continue
+                try:
+                    exc_match = re.search(exc_pat, surrounding_text)
+                except (re.error, TypeError, ValueError):
+                    continue
+                if exc_match:
                     excluded = True
                     break
 
@@ -474,15 +517,35 @@ def check_generic_misconceptions(
     """
     if patterns is None:
         patterns = GENERIC_MISCONCEPTION_PATTERNS
+    text = text if isinstance(text, str) else str(text or "")
+    if not isinstance(patterns, list):
+        return []
 
     warnings = []
 
     for p in patterns:
-        for cp in p.get("check_patterns", []):
-            pattern = cp["pattern"] if isinstance(cp, dict) else cp
+        if not isinstance(p, dict):
+            continue
+        raw_cps = p.get("check_patterns", [])
+        if not isinstance(raw_cps, list):
+            continue
+        raw_excs = p.get("exclude_patterns") or []
+        if isinstance(raw_excs, str):
+            raw_excs = [raw_excs]
+        if not isinstance(raw_excs, list):
+            raw_excs = []
+        for cp in raw_cps:
+            pattern = cp.get("pattern") if isinstance(cp, dict) else cp
+            if not isinstance(pattern, str) or not pattern:
+                continue
             warning_text = cp.get("warning", "") if isinstance(cp, dict) else f"匹配到通用模式: {pattern}"
+            if not isinstance(warning_text, str):
+                warning_text = f"匹配到通用模式: {pattern}"
 
-            match = re.search(cast(str, pattern), text)
+            try:
+                match = re.search(pattern, text)
+            except (re.error, TypeError, ValueError):
+                continue
             if not match:
                 continue
 
@@ -492,8 +555,16 @@ def check_generic_misconceptions(
             ctx_end = min(len(text), match.end() + 200)
             surrounding_text = text[ctx_start:ctx_end]
 
-            for exc_pat in p.get("exclude_patterns", []):
-                if re.search(cast(str, exc_pat), surrounding_text):
+            for exc_pat in raw_excs:
+                if isinstance(exc_pat, dict):
+                    exc_pat = exc_pat.get("pattern")
+                if not isinstance(exc_pat, str) or not exc_pat:
+                    continue
+                try:
+                    exc_match = re.search(exc_pat, surrounding_text)
+                except (re.error, TypeError, ValueError):
+                    continue
+                if exc_match:
                     excluded = True
                     break
 
@@ -633,10 +704,19 @@ def cross_validate(all_claims: list[dict]) -> list[dict]:
     - 存在不一致 → conflicted，标注各版本
     - 仅有一个来源 → unverified
     """
-    # 按 field 分组
+    # 按 field 分组（过滤非 dict、缺 field、非字符串 value 的脏声明，避免后续 KeyError/TypeError）
+    if not isinstance(all_claims, list):
+        return []
     field_claims = defaultdict(list)
     for claim in all_claims:
-        field_claims[claim["field"]].append(claim)
+        if not isinstance(claim, dict):
+            continue
+        fld = claim.get("field")
+        if not isinstance(fld, str) or not fld or not isinstance(claim.get("value"), str):
+            continue
+        clean_claim = dict(claim)
+        clean_claim["source"] = str(claim.get("source") or "unknown")
+        field_claims[fld].append(clean_claim)
 
     results = []
 
@@ -673,7 +753,7 @@ def cross_validate(all_claims: list[dict]) -> list[dict]:
             normalized_values.setdefault(nv, []).append(c)
 
         # 兼容手工构造 / 旧版声明：缺 field_label 时回退到 CANON_FIELDS 的中文标签
-        field_label = claims[0].get("field_label") or CANON_FIELDS.get(field, {}).get("label", field)
+        field_label = str(claims[0].get("field_label") or CANON_FIELDS.get(field, {}).get("label", field))
 
         if field == "faction" and len(normalized_values) > 1:
             # 先按来源合并（同一来源的多句归属描述是补充关系），再跨来源求交集
@@ -704,9 +784,9 @@ def cross_validate(all_claims: list[dict]) -> list[dict]:
                 continue
 
         if len(normalized_values) == 1:
-            # 所有来源一致
+            # 所有来源一致（按去重后的独立来源数计，同一来源重复陈述不能自证为「多来源 high 置信」）
             value = list(normalized_values.keys())[0]
-            sources = [c["source"] for c in normalized_values[value]]
+            sources = sorted({c["source"] for c in normalized_values[value]})
             results.append(
                 {
                     "field": field,
@@ -722,11 +802,12 @@ def cross_validate(all_claims: list[dict]) -> list[dict]:
             # 存在不一致
             versions = []
             for _nv, cs in normalized_values.items():
+                cs_sources = sorted({c["source"] for c in cs})
                 versions.append(
                     {
                         "value": cs[0]["value"],
-                        "sources": [c["source"] for c in cs],
-                        "source_count": len(cs),
+                        "sources": cs_sources,
+                        "source_count": len(cs_sources),
                     }
                 )
 
@@ -769,7 +850,7 @@ def rate_source_reliability(source_label: str) -> str:
     未知来源返回 ``unknown`` 而不是 ``medium``：没有出处不等于「中等可信」，
     把未知判成 medium 会让无来源断言看起来已被验证过。
     """
-    label_lower = source_label.lower()
+    label_lower = str(source_label or "").lower()
     for key, reliability in SOURCE_RELIABILITY.items():
         if key in label_lower:
             return reliability
@@ -869,30 +950,22 @@ def main():
 
     # 角色一致性检查：若来源里包含 persona.md，用其 Layer 0/5 规则检查其他来源文本
     consistency_issues: list[dict] = []
-    persona_idx = next(
-        (i for i, (_, label) in enumerate(sources) if "persona" in Path(label).name.lower()),
-        None,
-    )
-    if persona_idx is not None:
-        # sources 里存的是文件名（path.name），从这里找回原始完整路径
-        persona_path = next(
-            (Path(fp) for fp in args.sources if Path(fp).exists() and Path(fp).name == sources[persona_idx][1]),
-            None,
-        )
-        if persona_path is not None and persona_path.exists():
-            try:
-                from persona_validator import parse_persona
+    persona_path = next((Path(fp) for fp in args.sources if "persona" in Path(fp).name.lower()), None)
+    if persona_path is not None and persona_path.exists():
+        persona_name = persona_path.name
+        try:
+            from persona_validator import parse_persona
 
-                persona_data = parse_persona(str(persona_path))
-                for i, (content, label) in enumerate(sources):
-                    if i == persona_idx:
-                        continue
-                    for issue in check_character_consistency(content, persona_data):
-                        issue_with_source = dict(issue)
-                        issue_with_source["source"] = label
-                        consistency_issues.append(issue_with_source)
-            except Exception as e:  # noqa: BLE001 - 校验失败不应中断主报告
-                logger.warning("角色一致性检查失败: %s", e)
+            persona_data = parse_persona(str(persona_path))
+            for content, label in sources:
+                if label == persona_name:
+                    continue
+                for issue in check_character_consistency(content, persona_data):
+                    issue_with_source = dict(issue)
+                    issue_with_source["source"] = label
+                    consistency_issues.append(issue_with_source)
+        except Exception as e:  # noqa: BLE001 - 校验失败不应中断主报告
+            logger.warning("角色一致性检查失败: %s", e)
 
     # 统计
     confirmed = sum(1 for v in validated if v["status"] == "confirmed")
